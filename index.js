@@ -7,8 +7,8 @@ const lock = require('lock').Lock();
 const memoryCache = require('memory-cache');
 const redis = require('redis');
 
-const acquireLocksScript = fs.readFileSync(path.join(__dirname, 'lua', 'acquireLocks.lua'), 'utf8');
-const releaseMutexScript = fs.readFileSync(path.join(__dirname, 'lua', 'releaseMutex.lua'), 'utf8');
+// The Redis scripts in the lua folder, keyed by file name without the extension
+const scripts = Object.fromEntries(fs.readdirSync(path.join(__dirname, 'lua')).filter(file => file.endsWith('.lua')).map(file => [path.basename(file, '.lua'), fs.readFileSync(path.join(__dirname, 'lua', file), 'utf8')]));
 
 /**
  * Acquires the in-process lock for the given key and resolves once it's held.
@@ -509,7 +509,7 @@ function PettyCache(options) {
                 return {
                     [Symbol.asyncDispose]: async () => {
                         // Release errors are ignored; the mutex lock expires via its TTL
-                        await redisClient.eval(releaseMutexScript, { arguments: [value], keys: [key] }).catch(() => {});
+                        await redisClient.eval(scripts.releaseMutex, { arguments: [value], keys: [key] }).catch(() => {});
                     }
                 };
             };
@@ -654,7 +654,7 @@ function PettyCache(options) {
 
                 // Wait for the other semaphore functions' mutex, as long as they wait for each other's
                 for (let i = 0; i < 100; i++) {
-                    result = await redisClient.eval(acquireLocksScript, { arguments: [Date.now().toString(), options.ttl.toString()], keys: keys.concat(keys.map(key => `lock:${key}`)) });
+                    result = await redisClient.eval(scripts.acquireLocks, { arguments: [Date.now().toString(), options.ttl.toString()], keys: keys.concat(keys.map(key => `lock:${key}`)) });
 
                     if (result[0] !== 'locked') {
                         break;
