@@ -570,7 +570,7 @@ function PettyCache(options) {
     /**
      * Runs a semaphore script from the lua folder on the given semaphores, resolving with its reply after 'ok'.
      * While one of the semaphores' mutexes is held, runs it again every 100 ms, up to 100 times:
-     * retrieveOrCreate and petty-cache v5 change pools under that mutex.
+     * petty-cache v5 changes pools under that mutex, so apps on v5 and v6 can share semaphores during an upgrade.
      * @param {string} name - The script's file name without the extension.
      * @param {string[]} keys - The semaphore keys.
      * @param {Function} args - Returns the script's arguments; called for each run.
@@ -702,22 +702,27 @@ function PettyCache(options) {
         },
         /**
          * Retrieves an existing semaphore pool, or creates one if it doesn't exist.
+         * Reading an existing pool takes no mutex. Creating one does, so callers creating the same pool at once run the size function once.
          * @param {string} key - The semaphore key.
          * @param {Object} [options] - Optional settings.
          * @param {number|Function} [options.size=1] - Pool size, or an async function that resolves the size.
          * @returns {Promise<Array>} Resolves with the semaphore pool.
          */
         retrieveOrCreate: async (key, options = {}) => {
-            // Mutex lock around semaphore retrival or creation
-            await this.mutex.lock(`lock:${key}`, { retry: { times: 100 } });
+            const data = await redisClient.get(key);
+
+            if (data) {
+                return JSON.parse(data);
+            }
+
+            const lock = await this.mutex.lock(`lock:${key}`, { retry: { times: 100 } });
 
             try {
-                // Try to get previously created semaphore
-                const data = await redisClient.get(key);
+                // Another caller may have created the pool while this one waited for the mutex
+                const created = await redisClient.get(key);
 
-                // If we retreived a previously created semaphore, return it
-                if (data) {
-                    return JSON.parse(data);
+                if (created) {
+                    return JSON.parse(created);
                 }
 
                 let size;
@@ -730,12 +735,14 @@ function PettyCache(options) {
 
                 const pool = Array(Math.max(size, 1)).fill({ status: 'available' });
 
-                await redisClient.set(key, JSON.stringify(pool));
+                // NX keeps a pool another caller created if the size function outlasted this caller's mutex
+                if (await redisClient.set(key, JSON.stringify(pool), { NX: true })) {
+                    return pool;
+                }
 
-                return pool;
+                return JSON.parse(await redisClient.get(key));
             } finally {
-                // Unlock errors are ignored; the mutex lock expires via its TTL
-                await this.mutex.unlock(`lock:${key}`).catch(() => {});
+                await lock[Symbol.asyncDispose]();
             }
         }
     };

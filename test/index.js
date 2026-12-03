@@ -1554,6 +1554,54 @@ test('petty-cache', { concurrency: true }, async (t) => {
                 assert.equal(semaphore.length, 1);
                 assert(semaphore.every(s => s.status === 'available'));
             });
+
+            t.test('should retrieve an existing semaphore without waiting for its mutex', async () => {
+                const key = Math.random().toString();
+
+                await pettyCache.semaphore.retrieveOrCreate(key, { size: 2 });
+
+                const lock = await pettyCache.mutex.lock(`lock:${key}`, { ttl: 3000 });
+                const start = Date.now();
+
+                assert.equal((await pettyCache.semaphore.retrieveOrCreate(key)).length, 2);
+                assert(Date.now() - start < 1000);
+
+                await lock[Symbol.asyncDispose]();
+            });
+
+            t.test('should run the size function once when callers create a semaphore at the same time', async () => {
+                const key = Math.random().toString();
+                let calls = 0;
+
+                const size = async () => {
+                    calls++;
+                    await timers.setTimeout(200);
+
+                    return 2;
+                };
+
+                const pools = await Promise.all(Array.from({ length: 5 }, () => pettyCache.semaphore.retrieveOrCreate(key, { size })));
+
+                assert.equal(calls, 1);
+                pools.forEach(pool => assert.equal(pool.length, 2));
+            });
+
+            t.test('should keep a semaphore another caller created while its size function ran', async () => {
+                const key = Math.random().toString();
+                const theirs = [{ status: 'acquired', ttl: Date.now() + 10000 }, { status: 'available' }];
+
+                const pool = await pettyCache.semaphore.retrieveOrCreate(key, {
+                    size: async () => {
+                        // Another caller creates the pool, as if this caller's mutex had expired
+                        await redisClient.set(key, JSON.stringify(theirs));
+
+                        return 5;
+                    }
+                });
+
+                assert.deepEqual(pool, theirs);
+                assert.deepEqual(JSON.parse(await redisClient.get(key)), theirs);
+            });
         });
 
         t.test('PettyCache.semaphore.reset should resolve with the reset pool, keeping expansions', async () => {
@@ -2247,7 +2295,8 @@ test('PettyCache.semaphore.retrieveOrCreate should return error if Redis SET fai
     const originalSet = stubClient.set.bind(stubClient);
 
     stubClient.set = (...args) => {
-        if (args[2] && args[2].NX) {
+        // Let the mutex's SET (the one with a TTL) through
+        if (args[2] && args[2].PX) {
             return originalSet(...args);
         }
 

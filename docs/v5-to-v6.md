@@ -28,4 +28,4 @@ The semaphore functions use `EVAL`. v5 already used it to release `mutex.lock` h
 
 ## Running v5 and v6 side by side
 
-`retrieveOrCreate` and every v5 semaphore function change a pool while holding its `lock:<key>` mutex. The v6 scripts don't touch a pool while that mutex is held, so apps on v5 and v6 can share the same semaphores while you roll the upgrade out.
+Every v5 semaphore function changes a pool while holding its `lock:<key>` mutex. The v6 scripts don't touch a pool while that mutex is held, so apps on v5 and v6 can share the same semaphores while you roll the upgrade out.

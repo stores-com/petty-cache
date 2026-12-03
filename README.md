@@ -446,7 +446,7 @@ const pool = await pettyCache.semaphore.reset('key');
 
 ### pettyCache.semaphore.retrieveOrCreate(key, [options])
 
-Retrieves a previously created semaphore or creates a new semaphore with the optionally specified number of locks in its pool. Resolves with the semaphore's pool.
+Retrieves a previously created semaphore or creates a new semaphore with the optionally specified number of locks in its pool. Resolves with the semaphore's pool. Retrieving an existing semaphore doesn't wait on other callers. Creating one is done once: callers creating the same semaphore at the same time wait for the first, and the size function runs once.
 
 ```javascript
 const semaphore = await pettyCache.semaphore.retrieveOrCreate('key', { size: 10 });

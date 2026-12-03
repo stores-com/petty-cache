@@ -13,6 +13,7 @@ See the [v5 to v6 migration guide](docs/v5-to-v6.md).
 - `pettyCache.semaphore.consumeLocks(keys, indexes)` and `pettyCache.semaphore.releaseLocks(keys, indexes)` consume or release the locks `acquireLocks` resolved with.
 ### Changed
 - `acquireLock`, `consumeLock`, `expand`, `releaseLock` and `reset` each run as one Lua script in Redis, instead of reading and writing the pool from Node under its `lock:<key>` mutex. Each is a single atomic Redis call. They still wait while that mutex is held, so v5 and v6 can share semaphores during an upgrade.
+- `retrieveOrCreate` reads an existing pool without taking its mutex, and takes the mutex only to create a pool, so callers no longer wait for each other on every call. It creates the pool with `SET NX`, so a size function that outlasts the mutex's TTL can't overwrite a pool another caller created.
 - `releaseLock` and `consumeLock` reject an index that isn't a slot in the pool, including a negative, fractional or missing index. v5 ignored those.
 - A semaphore function that waits out its 100 checks for a held mutex rejects with `Semaphore <key> is locked.` instead of an error with an empty message.
 - Redis scripts live in the `lua` folder, including the one that releases a `mutex.lock` handle.
