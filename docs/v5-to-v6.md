@@ -15,13 +15,11 @@ Every semaphore function except `retrieveOrCreate` changes a pool with a Lua scr
 
 ## expand grows a pool to at most 100,000 slots
 
-`expand` converts its size to a number, as v5 did, and rejects a size that isn't a whole number or is over 100,000:
+`expand` rejects a size over 100,000. v5 had no upper limit, but `expand` now grows the pool inside Redis, where `expand(key, Infinity)` would hold up Redis indefinitely:
 
 ```
 Size Infinity for semaphore key is invalid.
 ```
-
-Sizes v5 accepted still work, up to 100,000. v5 had no upper limit, and threw a `RangeError` for most sizes that weren't whole numbers. `expand` grows the pool inside Redis, so without the cap `expand(key, Infinity)` would hold up Redis indefinitely. `retrieveOrCreate` builds a pool in your app and handles its size as v5 did.
 
 Every script decodes and re-encodes the whole pool inside Redis, roughly 0.2 ms per 1,000 slots per call (more when most slots are held), and other clients wait while it runs. Near 100,000 slots, each call takes tens of milliseconds.
 
@@ -33,7 +31,7 @@ Every script decodes and re-encodes the whole pool inside Redis, roughly 0.2 ms 
 TTL undefined is invalid.
 ```
 
-v5 stored such a slot so that it either expired at once (for `undefined`, `NaN`, `Infinity`, `null`, booleans, an empty string or an empty array) or never expired (for other strings and objects). v6 doesn't read those stored ttls: an acquire that has to check one fails with a Lua error.
+v5 stored such a slot anyway, so it either expired at once or never did.
 
 ## Invalid slot indexes are rejected
 

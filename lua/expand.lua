@@ -1,6 +1,6 @@
 -- Adds available slots to a semaphore's pool until it has the requested size, up to 100,000. A pool never shrinks.
 -- KEYS[1] is the semaphore key. ARGV[1] is the requested size.
--- Replies with an error if the semaphore doesn't exist, or the size is smaller than the pool or isn't a whole number up to 100,000.
+-- Replies with an error if the semaphore doesn't exist or the size is invalid.
 local data = redis.call('get', KEYS[1])
 
 if not data then

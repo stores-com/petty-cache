@@ -634,7 +634,7 @@ function PettyCache(options) {
         /**
          * Increases the size of an existing semaphore pool. Cannot shrink a pool.
          * @param {string} key - The semaphore key.
-         * @param {number} size - The desired pool size, converted to a number: a whole number up to 100,000, and at least the current size.
+         * @param {number} size - The desired pool size, up to 100,000 (must be >= current size).
          * @returns {Promise}
          */
         expand: async (key, size) => {

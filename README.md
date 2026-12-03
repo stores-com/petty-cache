@@ -408,7 +408,7 @@ await pettyCache.semaphore.consumeLock('key', index);
 
 ### pettyCache.semaphore.consumeLocks(keys, indexes)
 
-Mark the locks acquired by `acquireLocks` as "consumed" to prevent them from being used again. Each lock is consumed on its own, so one that fails (for example, because its semaphore no longer exists) doesn't stop the others. Once every lock is done, the promise rejects with the first failure in the order of `keys`.
+Mark the locks acquired by `acquireLocks` as "consumed" to prevent them from being used again. Each lock is consumed on its own, so one that fails doesn't stop the others, and the promise rejects with the first failure.
 
 ```javascript
 await pettyCache.semaphore.consumeLocks(['a', 'b'], indexes);
@@ -416,7 +416,7 @@ await pettyCache.semaphore.consumeLocks(['a', 'b'], indexes);
 
 ### pettyCache.semaphore.expand(key, size)
 
-Expand the number of locks in the specified semaphore's pool. The size is converted to a number, must be a whole number up to 100,000, and can't be smaller than the pool's current size.
+Expand the number of locks in the specified semaphore's pool, up to 100,000.
 
 ```javascript
 await pettyCache.semaphore.expand(key, 100);
@@ -432,7 +432,7 @@ await pettyCache.semaphore.releaseLock('key', index);
 
 ### pettyCache.semaphore.releaseLocks(keys, indexes)
 
-Releases the locks acquired by `acquireLocks` back to their semaphores' pools so that they can be used again. Each lock is released on its own, so one that fails doesn't stop the others. Once every lock is done, the promise rejects with the first failure in the order of `keys`. Don't call it again with the same indexes, because another caller may have acquired a lock it already released.
+Releases the locks acquired by `acquireLocks` back to their semaphores' pools so that they can be used again. Each lock is released on its own, so one that fails doesn't stop the others, and the promise rejects with the first failure. Don't call it again with the same indexes, because another caller may have acquired a lock it already released.
 
 ```javascript
 await pettyCache.semaphore.releaseLocks(['a', 'b'], indexes);
