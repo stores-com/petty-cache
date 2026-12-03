@@ -564,7 +564,7 @@ function PettyCache(options) {
          * Acquires a slot in an existing semaphore pool. Retries if no slot is currently available.
          * @param {string} key - The semaphore key.
          * @param {Object} [options] - Optional settings.
-         * @param {number} [options.ttl=1000] - Slot TTL in ms, a finite number; expired slots may be reclaimed.
+         * @param {number} [options.ttl=1000] - Slot TTL in ms; expired slots may be reclaimed.
          * @param {Object} [options.retry] - Retry options.
          * @param {number} [options.retry.times=1] - Number of acquisition attempts.
          * @param {number} [options.retry.interval=100] - Delay between retries in ms.
@@ -580,7 +580,7 @@ function PettyCache(options) {
          * Retries the whole set if any pool has no available slot.
          * @param {string[]} keys - The semaphore keys. A key listed twice acquires two slots in that pool.
          * @param {Object} [options] - Optional settings.
-         * @param {number} [options.ttl=1000] - Slot TTL in ms, a finite number; expired slots may be reclaimed.
+         * @param {number} [options.ttl=1000] - Slot TTL in ms; expired slots may be reclaimed.
          * @param {Object} [options.retry] - Retry options.
          * @param {number} [options.retry.times=1] - Number of acquisition attempts.
          * @param {number} [options.retry.interval=100] - Delay between retries in ms.

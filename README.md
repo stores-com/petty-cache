@@ -382,7 +382,7 @@ const index = await pettyCache.semaphore.acquireLock('key', { retry: { interval:
         interval: 100, // The time in milliseconds between attempts to acquire the lock.
         times: 1 // The number of attempts to acquire the lock.
     },
-    ttl: 1000 // The maximum amount of time, in milliseconds, to keep the lock locked before automatically being unlocked. Must be a finite number.
+    ttl: 1000 // The maximum amount of time to keep the lock locked before automatically being unlocked.
 }
 ```
 

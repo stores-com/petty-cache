@@ -25,9 +25,9 @@ Sizes v5 accepted still work, up to 100,000. v5 had no upper limit, and threw a 
 
 Every script decodes and re-encodes the whole pool inside Redis, roughly 0.2 ms per 1,000 slots per call (more when most slots are held), and other clients wait while it runs. Near 100,000 slots, each call takes tens of milliseconds.
 
-## A ttl must be a finite number
+## Invalid ttls are rejected
 
-`acquireLock` and `acquireLocks` reject a `ttl` option that isn't a finite number, including an explicit `undefined`:
+`acquireLock` and `acquireLocks` reject an invalid `ttl` option, such as `undefined`, `NaN`, `Infinity` or a string:
 
 ```
 TTL undefined is invalid.
