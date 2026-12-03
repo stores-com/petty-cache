@@ -1396,6 +1396,30 @@ test('petty-cache', { concurrency: true }, async (t) => {
                     { message: `Semaphore ${key} doesn't exist.` }
                 );
             });
+
+            t.test('should consume every other lock before it rejects', async () => {
+                const keys = [Math.random().toString(), Math.random().toString()];
+                const missing = Math.random().toString();
+
+                await pettyCache.semaphore.retrieveOrCreate(keys[0], { size: 2 });
+                await pettyCache.semaphore.retrieveOrCreate(keys[1], { size: 2 });
+
+                const indexes = await pettyCache.semaphore.acquireLocks(keys);
+                const start = Date.now();
+
+                await pettyCache.mutex.lock(`lock:${keys[0]}`, { ttl: 500 });
+
+                await assert.rejects(
+                    pettyCache.semaphore.consumeLocks([keys[0], missing, keys[1]], [indexes[0], 0, indexes[1]]),
+                    { message: `Semaphore ${missing} doesn't exist.` }
+                );
+
+                assert(Date.now() - start >= 400);
+
+                for (const key of keys) {
+                    assert.deepEqual(await pettyCache.semaphore.retrieveOrCreate(key), [{ status: 'consumed' }, { status: 'available' }]);
+                }
+            });
         });
 
         t.test('PettyCache.semaphore.expand', { concurrency: true }, async (t) => {
@@ -1416,12 +1440,26 @@ test('petty-cache', { concurrency: true }, async (t) => {
             t.test('should reject a size that is not a whole number up to 100,000 before reaching Redis', async () => {
                 const key = Math.random().toString();
 
-                for (const size of [Infinity, NaN, 2.5, undefined, '4', 100001]) {
+                for (const [size, shown] of [[Infinity, 'Infinity'], [NaN, 'NaN'], [2.5, '2.5'], [undefined, 'NaN'], ['abc', 'NaN'], [100001, '100001']]) {
                     await assert.rejects(
                         pettyCache.semaphore.expand(key, size),
-                        { message: `Size ${size} for semaphore ${key} is invalid.` }
+                        { message: `Size ${shown} for semaphore ${key} is invalid.` }
                     );
                 }
+
+                await assert.rejects(
+                    pettyCache.semaphore.expand(key, 100000),
+                    { message: `Semaphore ${key} doesn't exist.` }
+                );
+            });
+
+            t.test('should convert the size to a number', async () => {
+                const key = Math.random().toString();
+
+                await pettyCache.semaphore.retrieveOrCreate(key);
+                await pettyCache.semaphore.expand(key, '4');
+
+                assert.equal((await pettyCache.semaphore.retrieveOrCreate(key)).length, 4);
             });
 
             t.test('should increase the size of a semaphore pool', async () => {
@@ -1568,6 +1606,43 @@ test('petty-cache', { concurrency: true }, async (t) => {
                     { message: `Semaphore ${key} doesn't exist.` }
                 );
             });
+
+            t.test('should release every other lock before it rejects', async () => {
+                const keys = [Math.random().toString(), Math.random().toString()];
+                const missing = Math.random().toString();
+
+                await pettyCache.semaphore.retrieveOrCreate(keys[0]);
+                await pettyCache.semaphore.retrieveOrCreate(keys[1]);
+
+                const indexes = await pettyCache.semaphore.acquireLocks(keys);
+                const start = Date.now();
+
+                await pettyCache.mutex.lock(`lock:${keys[0]}`, { ttl: 500 });
+
+                await assert.rejects(
+                    pettyCache.semaphore.releaseLocks([keys[0], missing, keys[1]], [indexes[0], 0, indexes[1]]),
+                    { message: `Semaphore ${missing} doesn't exist.` }
+                );
+
+                assert(Date.now() - start >= 400);
+
+                for (const key of keys) {
+                    assert.deepEqual(await pettyCache.semaphore.retrieveOrCreate(key), [{ status: 'available' }]);
+                }
+            });
+
+            t.test('should reject with the first failure in the order of the keys', async () => {
+                const key = Math.random().toString();
+                const missing = Math.random().toString();
+
+                await pettyCache.semaphore.retrieveOrCreate(key);
+                await pettyCache.mutex.lock(`lock:${key}`, { ttl: 500 });
+
+                await assert.rejects(
+                    pettyCache.semaphore.releaseLocks([key, missing], [5, 0]),
+                    { message: `Index 5 for semaphore ${key} is invalid.` }
+                );
+            });
         });
 
         t.test('PettyCache.semaphore.reset', { concurrency: true }, async (t) => {
@@ -1652,11 +1727,14 @@ test('petty-cache', { concurrency: true }, async (t) => {
                     { message: `Size 100001 for semaphore ${key} is invalid.` }
                 );
 
+                assert.equal(await redisClient.exists(`lock:${key}`), 0);
+
                 await assert.rejects(
                     pettyCache.semaphore.retrieveOrCreate(key, { size: async () => NaN }),
                     { message: `Size NaN for semaphore ${key} is invalid.` }
                 );
 
+                assert.equal(await redisClient.exists(`lock:${key}`), 0);
                 assert.equal(await redisClient.get(key), null);
                 assert.equal((await pettyCache.semaphore.retrieveOrCreate(key, { size: 2 })).length, 2);
             });
@@ -2082,29 +2160,30 @@ test('petty-cache', { concurrency: true }, async (t) => {
             assert.strictEqual(await redisClient.get(key), null);
         });
     });
+});
 
-    t.test('Benchmark', { concurrency: true }, async (t) => {
-        const emojis = require('./emojis.json');
+// Runs after the other tests, so its 500 GETs on the shared connection can't delay a test that holds a 1 second mutex
+test('Benchmark', async (t) => {
+    const emojis = require('./emojis.json');
 
-        t.test('PettyCache should be faster than node-redis', async () => {
-            const pettyCacheKey = Math.random().toString();
-            const redisKey = Math.random().toString();
-            const redisStart = Date.now();
+    t.test('PettyCache should be faster than node-redis', async () => {
+        const pettyCacheKey = Math.random().toString();
+        const redisKey = Math.random().toString();
+        const redisStart = Date.now();
 
-            await redisClient.pSetEx(redisKey, 30000, JSON.stringify(emojis));
+        await redisClient.pSetEx(redisKey, 30000, JSON.stringify(emojis));
 
-            await Promise.all(Array.from({ length: 500 }, () => redisClient.get(redisKey).then(data => JSON.parse(data))));
+        await Promise.all(Array.from({ length: 500 }, () => redisClient.get(redisKey).then(data => JSON.parse(data))));
 
-            const redisEnd = Date.now();
-            const pettyCacheStart = Date.now();
+        const redisEnd = Date.now();
+        const pettyCacheStart = Date.now();
 
-            await pettyCache.set(pettyCacheKey, emojis);
-            await Promise.all(Array.from({ length: 500 }, () => pettyCache.get(pettyCacheKey)));
+        await pettyCache.set(pettyCacheKey, emojis);
+        await Promise.all(Array.from({ length: 500 }, () => pettyCache.get(pettyCacheKey)));
 
-            const pettyCacheEnd = Date.now();
+        const pettyCacheEnd = Date.now();
 
-            assert(pettyCacheEnd - pettyCacheStart < redisEnd - redisStart);
-        });
+        assert(pettyCacheEnd - pettyCacheStart < redisEnd - redisStart);
     });
 });
 

@@ -1,7 +1,7 @@
 -- Adds available slots to a semaphore's pool until it has the requested size. A pool never shrinks.
 -- KEYS are the semaphore key and its mutex key. ARGV is the requested size.
 -- Replies { 'ok' }, or { 'locked' | 'missing', key } or { 'shrink', key, size, requested size }.
-if redis.call('exists', KEYS[2]) == 1 then
+if redis.call('get', KEYS[2]) then
     return { 'locked', KEYS[1] }
 end
 

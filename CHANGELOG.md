@@ -10,15 +10,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 See the [v5 to v6 migration guide](docs/v5-to-v6.md).
 ### Added
 - `pettyCache.semaphore.acquireLocks(keys, [options])` acquires a lock from each of several semaphores in one atomic Redis step, or from none of them. A caller never holds some pools' locks while it waits for another, so two callers can't each hold a lock the other needs. It retries the whole set with the same options as `acquireLock`, and resolves with the indexes in the order of `keys`.
-- `pettyCache.semaphore.consumeLocks(keys, indexes)` and `pettyCache.semaphore.releaseLocks(keys, indexes)` consume or release the locks `acquireLocks` resolved with.
+- `pettyCache.semaphore.consumeLocks(keys, indexes)` and `pettyCache.semaphore.releaseLocks(keys, indexes)` consume or release the locks `acquireLocks` resolved with. Each key is handled on its own, so one that fails doesn't stop the others; once every key is done, they reject with the first failure in the order of `keys`.
 ### Changed
 - `acquireLock`, `consumeLock`, `expand`, `releaseLock` and `reset` each run as one Lua script in Redis, instead of reading and writing the pool from Node under its `lock:<key>` mutex. Each is a single atomic Redis call. They still wait while that mutex is held, so v5 and v6 can share semaphores during an upgrade.
-- Every semaphore function except `retrieveOrCreate` needs Redis to run scripts: the Redis user needs the `@scripting` ACL category, and on a clustered Redis a semaphore key needs a hash tag so it shares a slot with its `lock:<key>` mutex.
+- Every semaphore function except `retrieveOrCreate` needs Redis to run scripts. The scripts call only `GET`, `SET` and `DEL`, but the Redis user needs the `@scripting` ACL category for `EVAL`. On a clustered Redis, a semaphore key needs a hash tag so it shares a slot with its `lock:<key>` mutex, and every key passed to one `acquireLocks` call has to share a single hash tag.
 - `retrieveOrCreate` reads an existing pool without taking its mutex, and takes the mutex only to create a pool, so callers no longer wait for each other on every call. It creates the pool with `SET NX`, so a size function that outlasts the mutex's TTL can't overwrite a pool another caller created.
-- `retrieveOrCreate` and `expand` reject a pool size that isn't a whole number or is over 100,000. The scripts decode the whole pool inside Redis on every call, so their cost grows with the pool's size.
+- `retrieveOrCreate` and `expand` reject a pool size that isn't a whole number, after converting it to a number as v5 did, or that is over 100,000. The scripts decode the whole pool inside Redis on every call, roughly 0.2 ms per 1,000 slots, so the cap stops a runaway size such as `expand(key, Infinity)` from holding up Redis.
 - `acquireLock` and `acquireLocks` reject a `ttl` that isn't a finite number.
 - `releaseLock` and `consumeLock` reject an index that isn't a slot in the pool, including a negative, fractional or missing index. v5 ignored those.
-- The functions that run scripts reject with `Semaphore <key> is locked.` when the mutex stays held through their 100 checks, instead of an error with an empty message.
+- The functions that run scripts reject with `Semaphore <key> is locked.` when the mutex stays held through their 100 checks (per attempt, for `acquireLock` and `acquireLocks`), instead of an error with an empty message.
 - Redis scripts live in the `lua` folder, including the one that releases a `mutex.lock` handle. The package reads that folder when it loads, so a bundler has to ship the folder with the code.
 
 ## [5.1.1] - 2026-10-26

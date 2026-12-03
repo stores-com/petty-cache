@@ -569,13 +569,28 @@ function PettyCache(options) {
 
     /**
      * Rejects a pool size that isn't a whole number or is over 100,000.
-     * The semaphore scripts decode and re-encode the whole pool inside Redis, so a larger pool would hold up every Redis client on each call.
+     * The semaphore scripts decode and re-encode the whole pool inside Redis on every call, roughly 0.2 ms per 1,000 slots,
+     * so the cap stops a runaway size from holding up every Redis client.
      * @param {string} key - The semaphore key.
      * @param {number} size - The pool size.
      */
     const checkPoolSize = (key, size) => {
         if (!Number.isInteger(size) || size > 100000) {
             throw new Error(`Size ${size} for semaphore ${key} is invalid.`);
+        }
+    };
+
+    /**
+     * Waits for every promise to settle, then rejects with the first rejection in the order given, if any.
+     * @param {Promise[]} promises - The promises to wait for.
+     * @returns {Promise}
+     */
+    const settleAll = async (promises) => {
+        const results = await Promise.allSettled(promises);
+        const failure = results.find(result => result.status === 'rejected');
+
+        if (failure) {
+            throw failure.reason;
         }
     };
 
@@ -613,7 +628,7 @@ function PettyCache(options) {
          * Acquires a slot in an existing semaphore pool. Retries if no slot is currently available.
          * @param {string} key - The semaphore key.
          * @param {Object} [options] - Optional settings.
-         * @param {number} [options.ttl=1000] - Slot TTL in ms; expired slots may be reclaimed.
+         * @param {number} [options.ttl=1000] - Slot TTL in ms, a finite number; expired slots may be reclaimed.
          * @param {Object} [options.retry] - Retry options.
          * @param {number} [options.retry.times=1] - Number of acquisition attempts.
          * @param {number} [options.retry.interval=100] - Delay between retries in ms.
@@ -629,7 +644,7 @@ function PettyCache(options) {
          * Retries the whole set if any pool has no available slot.
          * @param {string[]} keys - The semaphore keys. A key listed twice acquires two slots in that pool.
          * @param {Object} [options] - Optional settings.
-         * @param {number} [options.ttl=1000] - Slot TTL in ms; expired slots may be reclaimed.
+         * @param {number} [options.ttl=1000] - Slot TTL in ms, a finite number; expired slots may be reclaimed.
          * @param {Object} [options.retry] - Retry options.
          * @param {number} [options.retry.times=1] - Number of acquisition attempts.
          * @param {number} [options.retry.interval=100] - Delay between retries in ms.
@@ -672,21 +687,24 @@ function PettyCache(options) {
         },
         /**
          * Permanently consumes the slots acquired by acquireLocks, as consumeLock does for each.
-         * Each key is consumed on its own, so if one fails the others are still consumed.
+         * Each key is consumed on its own, so one that fails doesn't stop the others. Once every key is done,
+         * rejects with the first failure in the order of `keys`.
          * @param {string[]} keys - The semaphore keys passed to acquireLocks.
          * @param {number[]} indexes - The slot indexes acquireLocks resolved with, in the same order.
          * @returns {Promise}
          */
         consumeLocks: async (keys, indexes) => {
-            await Promise.all(keys.map((key, i) => this.semaphore.consumeLock(key, indexes[i])));
+            await settleAll(keys.map((key, i) => this.semaphore.consumeLock(key, indexes[i])));
         },
         /**
          * Increases the size of an existing semaphore pool. Cannot shrink a pool.
          * @param {string} key - The semaphore key.
-         * @param {number} size - The desired pool size (must be >= current size, and a whole number up to 100,000).
+         * @param {number} size - The desired pool size, converted to a number: a whole number up to 100,000, and at least the current size.
          * @returns {Promise}
          */
         expand: async (key, size) => {
+            size = Number(size);
+
             checkPoolSize(key, size);
 
             await runSemaphoreScript('expand', [key], () => [size]);
@@ -702,13 +720,14 @@ function PettyCache(options) {
         },
         /**
          * Releases the slots acquired by acquireLocks, marking each available again.
-         * Each key is released on its own, so if one fails the others are still released.
+         * Each key is released on its own, so one that fails doesn't stop the others. Once every key is done,
+         * rejects with the first failure in the order of `keys`.
          * @param {string[]} keys - The semaphore keys passed to acquireLocks.
          * @param {number[]} indexes - The slot indexes acquireLocks resolved with, in the same order.
          * @returns {Promise}
          */
         releaseLocks: async (keys, indexes) => {
-            await Promise.all(keys.map((key, i) => this.semaphore.releaseLock(key, indexes[i])));
+            await settleAll(keys.map((key, i) => this.semaphore.releaseLock(key, indexes[i])));
         },
         /**
          * Resets all slots in an existing semaphore pool to available.
@@ -723,10 +742,11 @@ function PettyCache(options) {
         /**
          * Retrieves an existing semaphore pool, or creates one if it doesn't exist.
          * Reading an existing pool takes no mutex. Creating one does, so callers creating the same pool at once run the size function once,
-         * unless it outlasts the mutex's 1 second TTL. Either way, the first pool created is kept.
+         * unless it fails or outlasts the mutex's 1 second TTL. Either way, the first pool created is kept.
          * @param {string} key - The semaphore key.
          * @param {Object} [options] - Optional settings.
-         * @param {number|Function} [options.size=1] - Pool size (a whole number up to 100,000), or an async function that resolves the size.
+         * @param {number|Function} [options.size=1] - Pool size, or an async function that resolves the size. It's converted to a number,
+         * raised to 1 if lower, and must then be a whole number up to 100,000.
          * @returns {Promise<Array>} Resolves with the semaphore pool.
          */
         retrieveOrCreate: async (key, options = {}) => {

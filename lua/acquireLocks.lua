@@ -9,7 +9,7 @@ local result = { 'ok' }
 for i = 1, count do
     local key = KEYS[i]
 
-    if redis.call('exists', KEYS[count + i]) == 1 then
+    if redis.call('get', KEYS[count + i]) then
         return { 'locked', key }
     end
 
