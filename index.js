@@ -559,6 +559,43 @@ function PettyCache(options) {
         await this.set(key, data, options);
     };
 
+    const semaphoreErrors = {
+        invalid: (key, index) => `Index ${index} for semaphore ${key} is invalid.`,
+        locked: key => `Semaphore ${key} is locked.`,
+        missing: key => `Semaphore ${key} doesn't exist.`,
+        shrink: (key, size, requestedSize) => `Cannot shrink pool, size is ${size} and you requested a size of ${requestedSize}.`,
+        unavailable: key => `Semaphore ${key} doesn't have any available slots.`
+    };
+
+    /**
+     * Runs a semaphore script from the lua folder on the given semaphores, resolving with its reply after 'ok'.
+     * While one of the semaphores' mutexes is held, runs it again every 100 ms, up to 100 times:
+     * retrieveOrCreate and petty-cache v5 change pools under that mutex.
+     * @param {string} name - The script's file name without the extension.
+     * @param {string[]} keys - The semaphore keys.
+     * @param {Function} args - Returns the script's arguments; called for each run.
+     * @returns {Promise<Array>}
+     */
+    const runSemaphoreScript = async (name, keys, args) => {
+        let result;
+
+        for (let i = 0; i < 100; i++) {
+            result = await redisClient.eval(scripts[name], { arguments: args().map(String), keys: keys.concat(keys.map(key => `lock:${key}`)) });
+
+            if (result[0] !== 'locked') {
+                break;
+            }
+
+            await timers.setTimeout(100);
+        }
+
+        if (result[0] !== 'ok') {
+            throw new Error(semaphoreErrors[result[0]](...result.slice(1)));
+        }
+
+        return result.slice(1);
+    };
+
     this.semaphore = {
         /**
          * Acquires a slot in an existing semaphore pool. Retries if no slot is currently available.
@@ -571,64 +608,13 @@ function PettyCache(options) {
          * @returns {Promise<number>} Resolves with the acquired slot index.
          */
         acquireLock: async (key, options = {}) => {
-            options.retry = Object.hasOwn(options, 'retry') ? options.retry : {};
-            options.retry.interval = Object.hasOwn(options.retry, 'interval') ? options.retry.interval : 100;
-            options.retry.times = Object.hasOwn(options.retry, 'times') ? options.retry.times : 1;
-            options.ttl = Object.hasOwn(options, 'ttl') ? options.ttl : 1000;
+            const indexes = await this.semaphore.acquireLocks([key], options);
 
-            const attempt = async () => {
-                // Mutex lock around semaphore
-                await this.mutex.lock(`lock:${key}`, { retry: { times: 100 } });
-
-                try {
-                    const data = await redisClient.get(key);
-
-                    // If we don't have a previously created semaphore, return error
-                    if (!data) {
-                        throw new Error(`Semaphore ${key} doesn't exist.`);
-                    }
-
-                    const pool = JSON.parse(data);
-
-                    // Try to find a slot that's available.
-                    let index = pool.findIndex(s => s.status === 'available');
-
-                    if (index === -1) {
-                        index = pool.findIndex(s => s.ttl <= Date.now());
-                    }
-
-                    // If we don't have an available slot, return error
-                    if (index === -1) {
-                        throw new Error(`Semaphore ${key} doesn't have any available slots.`);
-                    }
-
-                    pool[index] = { status: 'acquired', ttl: Date.now() + options.ttl };
-
-                    await redisClient.set(key, JSON.stringify(pool));
-
-                    return index;
-                } finally {
-                    // Unlock errors are ignored; the mutex lock expires via its TTL
-                    await this.mutex.unlock(`lock:${key}`).catch(() => {});
-                }
-            };
-
-            let attempts = options.retry.times;
-
-            while (attempts > 1) {
-                try {
-                    return await attempt();
-                } catch (err) {
-                    attempts--;
-                    await timers.setTimeout(options.retry.interval);
-                }
-            }
-
-            return attempt();
+            return indexes[0];
         },
         /**
          * Acquires a slot in each of several semaphore pools in one step: either every pool gives up a slot or none does.
-         * Retries the whole set if any pool has no available slot, and waits while another operation holds a pool's mutex.
+         * Retries the whole set if any pool has no available slot.
          * @param {string[]} keys - The semaphore keys. A key listed twice acquires two slots in that pool.
          * @param {Object} [options] - Optional settings.
          * @param {number} [options.ttl=1000] - Slot TTL in ms; expired slots may be reclaimed.
@@ -643,32 +629,7 @@ function PettyCache(options) {
             options.retry.times = Object.hasOwn(options.retry, 'times') ? options.retry.times : 1;
             options.ttl = Object.hasOwn(options, 'ttl') ? options.ttl : 1000;
 
-            const messages = {
-                locked: key => `Semaphore ${key} is locked.`,
-                missing: key => `Semaphore ${key} doesn't exist.`,
-                unavailable: key => `Semaphore ${key} doesn't have any available slots.`
-            };
-
-            const attempt = async () => {
-                let result;
-
-                // Wait for the other semaphore functions' mutex, as long as they wait for each other's
-                for (let i = 0; i < 100; i++) {
-                    result = await redisClient.eval(scripts.acquireLocks, { arguments: [Date.now().toString(), options.ttl.toString()], keys: keys.concat(keys.map(key => `lock:${key}`)) });
-
-                    if (result[0] !== 'locked') {
-                        break;
-                    }
-
-                    await timers.setTimeout(100);
-                }
-
-                if (result[0] !== 'ok') {
-                    throw new Error(messages[result[0]](result[1]));
-                }
-
-                return result.slice(1);
-            };
+            const attempt = () => runSemaphoreScript('acquireLocks', keys, () => [Date.now(), options.ttl]);
 
             let attempts = options.retry.times;
 
@@ -691,36 +652,7 @@ function PettyCache(options) {
          * @returns {Promise}
          */
         consumeLock: async (key, index) => {
-            // Mutex lock around semaphore
-            await this.mutex.lock(`lock:${key}`, { retry: { times: 100 } });
-
-            try {
-                const data = await redisClient.get(key);
-
-                // If we don't have a previously created semaphore, return error
-                if (!data) {
-                    throw new Error(`Semaphore ${key} doesn't exist.`);
-                }
-
-                const pool = JSON.parse(data);
-
-                // Ensure index exists.
-                if (pool.length <= index) {
-                    throw new Error(`Index ${index} for semaphore ${key} is invalid.`);
-                }
-
-                pool[index] = { status: 'consumed' };
-
-                // Ensure at least one slot isn't consumed
-                if (pool.every(s => s.status === 'consumed')) {
-                    pool[index] = { status: 'available' };
-                }
-
-                await redisClient.set(key, JSON.stringify(pool));
-            } finally {
-                // Unlock errors are ignored; the mutex lock expires via its TTL
-                await this.mutex.unlock(`lock:${key}`).catch(() => {});
-            }
+            await runSemaphoreScript('consumeLock', [key], () => [index]);
         },
         /**
          * Permanently consumes the slots acquired by acquireLocks, as consumeLock does for each.
@@ -738,34 +670,7 @@ function PettyCache(options) {
          * @returns {Promise}
          */
         expand: async (key, size) => {
-            // Mutex lock around semaphore
-            await this.mutex.lock(`lock:${key}`, { retry: { times: 100 } });
-
-            try {
-                const data = await redisClient.get(key);
-
-                // If we don't have a previously created semaphore, return error
-                if (!data) {
-                    throw new Error(`Semaphore ${key} doesn't exist.`);
-                }
-
-                let pool = JSON.parse(data);
-
-                if (pool.length > size) {
-                    throw new Error(`Cannot shrink pool, size is ${pool.length} and you requested a size of ${size}.`);
-                }
-
-                if (pool.length === size) {
-                    return;
-                }
-
-                pool = pool.concat(Array(size - pool.length).fill({ status: 'available' }));
-
-                await redisClient.set(key, JSON.stringify(pool));
-            } finally {
-                // Unlock errors are ignored; the mutex lock expires via its TTL
-                await this.mutex.unlock(`lock:${key}`).catch(() => {});
-            }
+            await runSemaphoreScript('expand', [key], () => [size]);
         },
         /**
          * Releases an acquired semaphore slot, marking it available again.
@@ -774,31 +679,7 @@ function PettyCache(options) {
          * @returns {Promise}
          */
         releaseLock: async (key, index) => {
-            // Mutex lock around semaphore
-            await this.mutex.lock(`lock:${key}`, { retry: { times: 100 } });
-
-            try {
-                const data = await redisClient.get(key);
-
-                // If we don't have a previously created semaphore, return error
-                if (!data) {
-                    throw new Error(`Semaphore ${key} doesn't exist.`);
-                }
-
-                const pool = JSON.parse(data);
-
-                // Ensure index exists.
-                if (pool.length <= index) {
-                    throw new Error(`Index ${index} for semaphore ${key} is invalid.`);
-                }
-
-                pool[index] = { status: 'available' };
-
-                await redisClient.set(key, JSON.stringify(pool));
-            } finally {
-                // Unlock errors are ignored; the mutex lock expires via its TTL
-                await this.mutex.unlock(`lock:${key}`).catch(() => {});
-            }
+            await runSemaphoreScript('releaseLock', [key], () => [index]);
         },
         /**
          * Releases the slots acquired by acquireLocks, marking each available again.
@@ -815,28 +696,9 @@ function PettyCache(options) {
          * @returns {Promise<Array>} Resolves with the reset pool.
          */
         reset: async (key) => {
-            // Mutex lock around semaphore
-            await this.mutex.lock(`lock:${key}`, { retry: { times: 100 } });
+            const reply = await runSemaphoreScript('reset', [key], () => []);
 
-            try {
-                // Try to get previously created semaphore
-                const data = await redisClient.get(key);
-
-                // If we don't have a previously created semaphore, return error
-                if (!data) {
-                    throw new Error(`Semaphore ${key} doesn't exist.`);
-                }
-
-                let pool = JSON.parse(data);
-                pool = Array(pool.length).fill({ status: 'available' });
-
-                await redisClient.set(key, JSON.stringify(pool));
-
-                return pool;
-            } finally {
-                // Unlock errors are ignored; the mutex lock expires via its TTL
-                await this.mutex.unlock(`lock:${key}`).catch(() => {});
-            }
+            return JSON.parse(reply[0]);
         },
         /**
          * Retrieves an existing semaphore pool, or creates one if it doesn't exist.

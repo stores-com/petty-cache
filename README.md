@@ -9,7 +9,7 @@ A cache module for Node.js that uses a two-level cache (in-memory cache for rece
 
 Also includes mutex and semaphore distributed locking primitives.
 
-Upgrading from v4? See the [v4 to v5 migration guide](docs/v4-to-v5.md).
+Upgrading from v5? See the [v5 to v6 migration guide](docs/v5-to-v6.md). Upgrading from v4? See the [v4 to v5 migration guide](docs/v4-to-v5.md).
 
 ## Features
 
