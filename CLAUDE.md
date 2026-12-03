@@ -36,6 +36,7 @@ npm install
 
 ### Core Structure
 - **Main Entry**: `index.js` - Contains the PettyCache class and all public API methods
+- **Lua Scripts**: `lua/` - Redis scripts that `index.js` runs with EVAL (`acquireLocks.lua` for `semaphore.acquireLocks`)
 - **Test Suite**: `test/index.js` - Comprehensive node:test suite testing all cache operations, mutex, and semaphore functionality
 - **Dependencies**:
   - `redis` (v6) - Redis client for distributed caching; petty-cache connects it automatically

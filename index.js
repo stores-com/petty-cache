@@ -1,68 +1,13 @@
 const crypto = require('node:crypto');
+const fs = require('node:fs');
+const path = require('node:path');
 const timers = require('node:timers/promises');
 
 const lock = require('lock').Lock();
 const memoryCache = require('memory-cache');
 const redis = require('redis');
 
-// Acquires a slot in every listed semaphore, or in none of them.
-// KEYS are the semaphore keys followed by each semaphore's mutex key. ARGV is the current time and the slot TTL in ms.
-// Replies { 'ok', index, ... } on success, or { 'locked' | 'missing' | 'unavailable', key } for the first semaphore that stopped it.
-const acquireLocksScript = `
-local count = #KEYS / 2
-local now = tonumber(ARGV[1])
-local pools = {}
-local result = { 'ok' }
-
-for i = 1, count do
-    local key = KEYS[i]
-
-    if redis.call('exists', KEYS[count + i]) == 1 then
-        return { 'locked', key }
-    end
-
-    if not pools[key] then
-        local data = redis.call('get', key)
-
-        if not data then
-            return { 'missing', key }
-        end
-
-        pools[key] = cjson.decode(data)
-    end
-
-    local index
-
-    for j, slot in ipairs(pools[key]) do
-        if slot.status == 'available' then
-            index = j
-            break
-        end
-    end
-
-    if not index then
-        for j, slot in ipairs(pools[key]) do
-            if slot.ttl and slot.ttl <= now then
-                index = j
-                break
-            end
-        end
-    end
-
-    if not index then
-        return { 'unavailable', key }
-    end
-
-    pools[key][index] = { status = 'acquired', ttl = now + tonumber(ARGV[2]) }
-    result[i + 1] = index - 1
-end
-
-for key, pool in pairs(pools) do
-    redis.call('set', key, cjson.encode(pool))
-end
-
-return result
-`;
+const acquireLocksScript = fs.readFileSync(path.join(__dirname, 'lua', 'acquireLocks.lua'), 'utf8');
 
 /**
  * Acquires the in-process lock for the given key and resolves once it's held.
