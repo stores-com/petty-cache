@@ -6,7 +6,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
-## [6.0.0] - 2026-12-02
+## [6.0.0] - 2026-12-03
 See the [v5 to v6 migration guide](docs/v5-to-v6.md).
 ### Added
 - `pettyCache.semaphore.acquireLocks(keys, [options])` acquires a lock from each of several semaphores in one atomic Redis step, or from none of them. A caller never holds some pools' locks while it waits for another, so two callers can't each hold a lock the other needs. It retries the whole set with the same options as `acquireLock`, and resolves with the indexes in the order of `keys`.
