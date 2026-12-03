@@ -559,14 +559,6 @@ function PettyCache(options) {
         await this.set(key, data, options);
     };
 
-    const semaphoreErrors = {
-        invalid: (key, index) => `Index ${index} for semaphore ${key} is invalid.`,
-        locked: key => `Semaphore ${key} is locked.`,
-        missing: key => `Semaphore ${key} doesn't exist.`,
-        shrink: (key, size, requestedSize) => `Cannot shrink pool, size is ${size} and you requested a size of ${requestedSize}.`,
-        unavailable: key => `Semaphore ${key} doesn't have any available slots.`
-    };
-
     /**
      * Rejects a pool size that isn't a whole number or is over 100,000.
      * The semaphore scripts decode and re-encode the whole pool inside Redis on every call, roughly 0.2 ms per 1,000 slots,
@@ -595,7 +587,8 @@ function PettyCache(options) {
     };
 
     /**
-     * Runs a semaphore script from the lua folder on the given semaphores, resolving with its reply after 'ok'.
+     * Runs a semaphore script from the lua folder on the given semaphores, resolving with its reply after 'ok'
+     * or rejecting with the message the script replied with after 'error'.
      * While one of the semaphores' mutexes is held, runs it again every 100 ms, up to 100 times:
      * petty-cache v5 changes pools under that mutex, so apps on v5 and v6 can share semaphores during an upgrade.
      * @param {string} name - The script's file name without the extension.
@@ -616,8 +609,12 @@ function PettyCache(options) {
             await timers.setTimeout(100);
         }
 
-        if (result[0] !== 'ok') {
-            throw new Error(semaphoreErrors[result[0]](...result.slice(1)));
+        if (result[0] === 'locked') {
+            throw new Error(`Semaphore ${result[1]} is locked.`);
+        }
+
+        if (result[0] === 'error') {
+            throw new Error(result[1]);
         }
 
         return result.slice(1);
