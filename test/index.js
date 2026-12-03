@@ -1241,6 +1241,35 @@ test('petty-cache', { concurrency: true }, async (t) => {
             });
         });
 
+        t.test('PettyCache.semaphore.consumeLocks', { concurrency: true }, async (t) => {
+            t.test('should consume a lock in every semaphore', async () => {
+                const keys = [Math.random().toString(), Math.random().toString()];
+
+                await pettyCache.semaphore.retrieveOrCreate(keys[0], { size: 2 });
+                await pettyCache.semaphore.retrieveOrCreate(keys[1], { size: 2 });
+
+                const indexes = await pettyCache.semaphore.acquireLocks(keys);
+
+                await pettyCache.semaphore.consumeLocks(keys, indexes);
+
+                assert.deepEqual(await pettyCache.semaphore.acquireLocks(keys), [1, 1]);
+
+                await assert.rejects(
+                    pettyCache.semaphore.acquireLocks([keys[0]]),
+                    { message: `Semaphore ${keys[0]} doesn't have any available slots.` }
+                );
+            });
+
+            t.test('should fail if a semaphore does not exist', async () => {
+                const key = Math.random().toString();
+
+                await assert.rejects(
+                    pettyCache.semaphore.consumeLocks([key], [0]),
+                    { message: `Semaphore ${key} doesn't exist.` }
+                );
+            });
+        });
+
         t.test('PettyCache.semaphore.expand', { concurrency: true }, async (t) => {
             t.test('should increase the size of a semaphore pool', async () => {
                 const key = Math.random().toString();

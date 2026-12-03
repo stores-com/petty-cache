@@ -404,6 +404,14 @@ Mark the lock at the specified index as "consumed" to prevent it from being used
 await pettyCache.semaphore.consumeLock('key', index);
 ```
 
+### pettyCache.semaphore.consumeLocks(keys, indexes)
+
+Mark the locks acquired by `acquireLocks` as "consumed" to prevent them from being used again.
+
+```javascript
+await pettyCache.semaphore.consumeLocks(['a', 'b'], indexes);
+```
+
 ### pettyCache.semaphore.expand(key, size)
 
 Expand the number of locks in the specified semaphore's pool.

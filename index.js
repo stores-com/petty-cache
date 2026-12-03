@@ -778,6 +778,15 @@ function PettyCache(options) {
             }
         },
         /**
+         * Permanently consumes the slots acquired by acquireLocks, as consumeLock does for each.
+         * @param {string[]} keys - The semaphore keys passed to acquireLocks.
+         * @param {number[]} indexes - The slot indexes acquireLocks resolved with, in the same order.
+         * @returns {Promise}
+         */
+        consumeLocks: async (keys, indexes) => {
+            await Promise.all(keys.map((key, i) => this.semaphore.consumeLock(key, indexes[i])));
+        },
+        /**
          * Increases the size of an existing semaphore pool. Cannot shrink a pool.
          * @param {string} key - The semaphore key.
          * @param {number} size - The desired pool size (must be >= current size).
