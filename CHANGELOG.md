@@ -13,10 +13,13 @@ See the [v5 to v6 migration guide](docs/v5-to-v6.md).
 - `pettyCache.semaphore.consumeLocks(keys, indexes)` and `pettyCache.semaphore.releaseLocks(keys, indexes)` consume or release the locks `acquireLocks` resolved with.
 ### Changed
 - `acquireLock`, `consumeLock`, `expand`, `releaseLock` and `reset` each run as one Lua script in Redis, instead of reading and writing the pool from Node under its `lock:<key>` mutex. Each is a single atomic Redis call. They still wait while that mutex is held, so v5 and v6 can share semaphores during an upgrade.
+- Every semaphore function except `retrieveOrCreate` needs Redis to run scripts: the Redis user needs the `@scripting` ACL category, and on a clustered Redis a semaphore key needs a hash tag so it shares a slot with its `lock:<key>` mutex.
 - `retrieveOrCreate` reads an existing pool without taking its mutex, and takes the mutex only to create a pool, so callers no longer wait for each other on every call. It creates the pool with `SET NX`, so a size function that outlasts the mutex's TTL can't overwrite a pool another caller created.
+- `retrieveOrCreate` and `expand` reject a pool size that isn't a whole number or is over 100,000. The scripts decode the whole pool inside Redis on every call, so their cost grows with the pool's size.
+- `acquireLock` and `acquireLocks` reject a `ttl` that isn't a finite number.
 - `releaseLock` and `consumeLock` reject an index that isn't a slot in the pool, including a negative, fractional or missing index. v5 ignored those.
-- A semaphore function that waits out its 100 checks for a held mutex rejects with `Semaphore <key> is locked.` instead of an error with an empty message.
-- Redis scripts live in the `lua` folder, including the one that releases a `mutex.lock` handle.
+- The functions that run scripts reject with `Semaphore <key> is locked.` when the mutex stays held through their 100 checks, instead of an error with an empty message.
+- Redis scripts live in the `lua` folder, including the one that releases a `mutex.lock` handle. The package reads that folder when it loads, so a bundler has to ship the folder with the code.
 
 ## [5.1.1] - 2026-10-26
 ### Fixed

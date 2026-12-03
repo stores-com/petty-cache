@@ -34,7 +34,10 @@ for i = 1, count do
 
     if not index then
         for j, slot in ipairs(pools[key]) do
-            if slot.ttl and slot.ttl <= now then
+            -- Compares ttls the way v5 did: a null ttl counts as expired, and a ttl stored as a string counts as its number
+            local ttl = slot.ttl == cjson.null and 0 or tonumber(slot.ttl)
+
+            if ttl and ttl <= now then
                 index = j
                 break
             end

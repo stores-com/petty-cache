@@ -348,6 +348,8 @@ await pettyCache.mutex.unlock('key');
 
 Provides a pool of distributed locks. Once a consumer acquires a lock they have the ability to release the lock back to the pool or mark the lock as "consumed" so that it's not used again.
 
+A pool holds at most 100,000 locks. Every semaphore function except `retrieveOrCreate` runs as a Lua script that decodes and re-encodes the whole pool inside Redis, so its cost grows with the pool's size. The scripts need a Redis user that may run them (the `@scripting` ACL category). On a clustered Redis, give each semaphore key a hash tag, such as `{offer-1}:semaphore`, so it shares a slot with its `lock:<key>` mutex.
+
 **Example**
 
 ```javascript
@@ -380,13 +382,13 @@ const index = await pettyCache.semaphore.acquireLock('key', { retry: { interval:
         interval: 100, // The time in milliseconds between attempts to acquire the lock.
         times: 1 // The number of attempts to acquire the lock.
     },
-    ttl: 1000 // The maximum amount of time to keep the lock locked before automatically being unlocked.
+    ttl: 1000 // The maximum amount of time, in milliseconds, to keep the lock locked before automatically being unlocked. Must be a number.
 }
 ```
 
 ### pettyCache.semaphore.acquireLocks(keys, [options])
 
-Acquires a lock from each of several semaphores' pools in one step: either every pool gives up a lock or none does, so a caller never holds some locks while it waits for others. If any pool has no available lock, the whole set is retried a specified number of times. Resolves with the indexes of the acquired locks, in the order of `keys`. A key listed twice acquires two locks from that pool.
+Acquires a lock from each of several semaphores' pools in one step: either every pool gives up a lock or none does, so a caller never holds some locks while it waits for others. If any pool has no available lock, the whole set is retried a specified number of times. Resolves with the indexes of the acquired locks, in the order of `keys`. A key listed twice acquires two locks from that pool. Because every pool needs a free lock at the same moment, `acquireLocks` can lose to callers that each want one of those locks while the pools are busy, more so the more keys it's given.
 
 ```javascript
 const indexes = await pettyCache.semaphore.acquireLocks(['a', 'b'], { retry: { interval: 100, times: 5 }, ttl: 1000 });
@@ -406,7 +408,7 @@ await pettyCache.semaphore.consumeLock('key', index);
 
 ### pettyCache.semaphore.consumeLocks(keys, indexes)
 
-Mark the locks acquired by `acquireLocks` as "consumed" to prevent them from being used again.
+Mark the locks acquired by `acquireLocks` as "consumed" to prevent them from being used again. Each lock is consumed on its own: if one fails (for example, its semaphore no longer exists), the others are still consumed and the promise rejects with the first error.
 
 ```javascript
 await pettyCache.semaphore.consumeLocks(['a', 'b'], indexes);
@@ -414,7 +416,7 @@ await pettyCache.semaphore.consumeLocks(['a', 'b'], indexes);
 
 ### pettyCache.semaphore.expand(key, size)
 
-Expand the number of locks in the specified semaphore's pool.
+Expand the number of locks in the specified semaphore's pool. The size must be a whole number up to 100,000, and can't be smaller than the pool's current size.
 
 ```javascript
 await pettyCache.semaphore.expand(key, 100);
@@ -430,7 +432,7 @@ await pettyCache.semaphore.releaseLock('key', index);
 
 ### pettyCache.semaphore.releaseLocks(keys, indexes)
 
-Releases the locks acquired by `acquireLocks` back to their semaphores' pools so that they can be used again.
+Releases the locks acquired by `acquireLocks` back to their semaphores' pools so that they can be used again. Each lock is released on its own: if one fails, the others are still released and the promise rejects with the first error. Don't call it again with the same indexes, because another caller may have acquired a lock it already released.
 
 ```javascript
 await pettyCache.semaphore.releaseLocks(['a', 'b'], indexes);
@@ -446,7 +448,7 @@ const pool = await pettyCache.semaphore.reset('key');
 
 ### pettyCache.semaphore.retrieveOrCreate(key, [options])
 
-Retrieves a previously created semaphore or creates a new semaphore with the optionally specified number of locks in its pool. Resolves with the semaphore's pool. Retrieving an existing semaphore doesn't wait on other callers. Creating one is done once: callers creating the same semaphore at the same time wait for the first, and the size function runs once.
+Retrieves a previously created semaphore or creates a new semaphore with the optionally specified number of locks in its pool. Resolves with the semaphore's pool. Retrieving an existing semaphore doesn't wait on other callers. Creating one is done once: callers creating the same semaphore at the same time wait for the first, and the size function runs once, unless it takes longer than the creation mutex's 1 second TTL. Either way, the first pool created is kept.
 
 ```javascript
 const semaphore = await pettyCache.semaphore.retrieveOrCreate('key', { size: 10 });
@@ -456,6 +458,6 @@ const semaphore = await pettyCache.semaphore.retrieveOrCreate('key', { size: 10 
 
 ```javascript
 {
-    size: 1 // The number of locks to create in the semaphore's pool. Optionally, size can be an async function that resolves the size.
+    size: 1 // The number of locks to create in the semaphore's pool, a whole number up to 100,000. Optionally, size can be an async function that resolves the size.
 }
 ```
