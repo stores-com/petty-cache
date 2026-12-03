@@ -1,5 +1,6 @@
 const test = require('node:test');
 const assert = require('node:assert');
+const events = require('node:events');
 const timers = require('node:timers/promises');
 
 const memoryCache = require('memory-cache');
@@ -2577,4 +2578,15 @@ test('PettyCache.close should stop refresh intervals and close the client', asyn
 
     // Closing again is a no-op
     await newPettyCache.close();
+});
+
+test('PettyCache should warn when it cannot connect to Redis', async (t) => {
+    const client = redis.createClient({ socket: { port: 1, reconnectStrategy: false } });
+    const warn = t.mock.method(console, 'warn', () => {});
+    const unreachable = new PettyCache(client);
+
+    await events.once(client, 'error');
+    await assert.rejects(unreachable.get(Math.random().toString()), { message: 'The client is closed' });
+
+    assert.match(warn.mock.calls[0].arguments[0], /^Warning: Redis reported a client error: /);
 });
