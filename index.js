@@ -560,19 +560,6 @@ function PettyCache(options) {
     };
 
     /**
-     * Rejects a pool size that isn't a whole number or is over 100,000.
-     * The semaphore scripts decode and re-encode the whole pool inside Redis on every call, roughly 0.2 ms per 1,000 slots,
-     * so the cap stops a runaway size from holding up every Redis client.
-     * @param {string} key - The semaphore key.
-     * @param {number} size - The pool size.
-     */
-    const checkPoolSize = (key, size) => {
-        if (!Number.isInteger(size) || size > 100000) {
-            throw new Error(`Size ${size} for semaphore ${key} is invalid.`);
-        }
-    };
-
-    /**
      * Waits for every promise to settle, then rejects with the first rejection in the order given, if any.
      * @param {Promise[]} promises - The promises to wait for.
      * @returns {Promise}
@@ -700,11 +687,7 @@ function PettyCache(options) {
          * @returns {Promise}
          */
         expand: async (key, size) => {
-            size = Number(size);
-
-            checkPoolSize(key, size);
-
-            await runSemaphoreScript('expand', [key], () => [size]);
+            await runSemaphoreScript('expand', [key], () => [Number(size)]);
         },
         /**
          * Releases an acquired semaphore slot, marking it available again.
@@ -742,8 +725,7 @@ function PettyCache(options) {
          * unless it fails or outlasts the mutex's 1 second TTL. Either way, the first pool created is kept.
          * @param {string} key - The semaphore key.
          * @param {Object} [options] - Optional settings.
-         * @param {number|Function} [options.size=1] - Pool size, or an async function that resolves the size. It's converted to a number,
-         * raised to 1 if lower, and must then be a whole number up to 100,000.
+         * @param {number|Function} [options.size=1] - Pool size, or an async function that resolves the size.
          * @returns {Promise<Array>} Resolves with the semaphore pool.
          */
         retrieveOrCreate: async (key, options = {}) => {
@@ -771,11 +753,7 @@ function PettyCache(options) {
                     size = Object.hasOwn(options, 'size') ? options.size : 1;
                 }
 
-                size = Math.max(size, 1);
-
-                checkPoolSize(key, size);
-
-                const pool = Array(size).fill({ status: 'available' });
+                const pool = Array(Math.max(size, 1)).fill({ status: 'available' });
 
                 // NX keeps a pool another caller created if the size function outlasted this caller's mutex
                 if (await redisClient.set(key, JSON.stringify(pool), { NX: true })) {

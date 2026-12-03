@@ -9,17 +9,17 @@ Every semaphore function except `retrieveOrCreate` changes a pool with a Lua scr
 - The Redis user may run `EVAL` (the `@scripting` ACL category), and any proxy between your app and Redis passes it through.
 - On a clustered Redis, each script's keys hash to the same slot. A script touches a semaphore's key and its `lock:<key>` mutex key, so give semaphore keys a hash tag: `{offer-1}:semaphore` and `lock:{offer-1}:semaphore` share a slot. Every key passed to one `acquireLocks` call has to share a single hash tag, which puts those semaphores in one slot.
 
-## Pool sizes are capped at 100,000
+## expand grows a pool to at most 100,000 slots
 
-`retrieveOrCreate` and `expand` convert a size to a number, as v5 did, and `retrieveOrCreate` still raises a size below 1 to 1. They then reject a size that isn't a whole number or is over 100,000:
+`expand` converts its size to a number, as v5 did, and rejects a size that isn't a whole number or is over 100,000:
 
 ```
 Size Infinity for semaphore key is invalid.
 ```
 
-Sizes v5 accepted still work, up to 100,000. v5 had no upper limit, and threw a `RangeError` for most sizes that weren't whole numbers.
+Sizes v5 accepted still work, up to 100,000. v5 had no upper limit, and threw a `RangeError` for most sizes that weren't whole numbers. `expand` grows the pool inside Redis, so without the cap `expand(key, Infinity)` would hold up Redis indefinitely. `retrieveOrCreate` builds a pool in your app and handles its size as v5 did.
 
-In v6, every script decodes and re-encodes the whole pool inside Redis, roughly 0.2 ms per 1,000 slots per call (more when most slots are held), and other clients wait while it runs. The cap stops a runaway size, such as `expand(key, Infinity)`, from holding up Redis indefinitely. It doesn't make a large pool cheap: near the cap, each call takes tens of milliseconds.
+Every script decodes and re-encodes the whole pool inside Redis, roughly 0.2 ms per 1,000 slots per call (more when most slots are held), and other clients wait while it runs. Near 100,000 slots, each call takes tens of milliseconds.
 
 ## A ttl must be a finite number
 

@@ -348,7 +348,7 @@ await pettyCache.mutex.unlock('key');
 
 Provides a pool of distributed locks. Once a consumer acquires a lock they have the ability to release the lock back to the pool or mark the lock as "consumed" so that it's not used again.
 
-A pool is created or expanded to at most 100,000 locks. Every semaphore function except `retrieveOrCreate` runs as a Lua script that decodes and re-encodes the whole pool inside Redis, roughly 0.2 ms per 1,000 locks per call, and other Redis clients wait while it runs. The scripts need a Redis user that may run `EVAL` (the `@scripting` ACL category). On a clustered Redis, give each semaphore key a hash tag, such as `{offer-1}:semaphore`, so it shares a slot with its `lock:<key>` mutex. Every key passed to one `acquireLocks` call has to share a single hash tag.
+Every semaphore function except `retrieveOrCreate` runs as a Lua script that decodes and re-encodes the whole pool inside Redis, roughly 0.2 ms per 1,000 locks per call, and other Redis clients wait while it runs. The scripts need a Redis user that may run `EVAL` (the `@scripting` ACL category). On a clustered Redis, give each semaphore key a hash tag, such as `{offer-1}:semaphore`, so it shares a slot with its `lock:<key>` mutex. Every key passed to one `acquireLocks` call has to share a single hash tag.
 
 **Example**
 
@@ -458,6 +458,6 @@ const semaphore = await pettyCache.semaphore.retrieveOrCreate('key', { size: 10 
 
 ```javascript
 {
-    size: 1 // The number of locks to create in the semaphore's pool: converted to a number, raised to 1 if lower, and then a whole number up to 100,000. Optionally, size can be an async function that resolves the size.
+    size: 1 // The number of locks to create in the semaphore's pool. Optionally, size can be an async function that resolves the size.
 }
 ```
