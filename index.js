@@ -8,6 +8,7 @@ const memoryCache = require('memory-cache');
 const redis = require('redis');
 
 const acquireLocksScript = fs.readFileSync(path.join(__dirname, 'lua', 'acquireLocks.lua'), 'utf8');
+const releaseMutexScript = fs.readFileSync(path.join(__dirname, 'lua', 'releaseMutex.lua'), 'utf8');
 
 /**
  * Acquires the in-process lock for the given key and resolves once it's held.
@@ -507,9 +508,8 @@ function PettyCache(options) {
 
                 return {
                     [Symbol.asyncDispose]: async () => {
-                        // Compare-and-delete, so a holder whose TTL expired can't release a newer holder's lock.
                         // Release errors are ignored; the mutex lock expires via its TTL
-                        await redisClient.eval('if redis.call("get", KEYS[1]) == ARGV[1] then return redis.call("del", KEYS[1]) end return 0', { arguments: [value], keys: [key] }).catch(() => {});
+                        await redisClient.eval(releaseMutexScript, { arguments: [value], keys: [key] }).catch(() => {});
                     }
                 };
             };
