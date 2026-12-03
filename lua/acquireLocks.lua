@@ -1,16 +1,16 @@
 -- Acquires a slot in every listed semaphore, or in none of them.
 -- KEYS are the semaphore keys. ARGV is the current time and the slot TTL in ms.
--- Replies { 'ok', index, ... } on success, or { 'error', message } for the first semaphore that stopped it.
+-- Replies with the slot indexes in the order of KEYS, or with an error for the first semaphore that stopped it.
 local now = tonumber(ARGV[1])
 local pools = {}
-local result = { 'ok' }
+local result = {}
 
 for i, key in ipairs(KEYS) do
     if not pools[key] then
         local data = redis.call('get', key)
 
         if not data then
-            return { 'error', 'Semaphore ' .. key .. " doesn't exist." }
+            return redis.error_reply('Semaphore ' .. key .. " doesn't exist.")
         end
 
         pools[key] = cjson.decode(data)
@@ -35,11 +35,11 @@ for i, key in ipairs(KEYS) do
     end
 
     if not index then
-        return { 'error', 'Semaphore ' .. key .. " doesn't have any available slots." }
+        return redis.error_reply('Semaphore ' .. key .. " doesn't have any available slots.")
     end
 
     pools[key][index] = { status = 'acquired', ttl = now + tonumber(ARGV[2]) }
-    result[i + 1] = index - 1
+    result[i] = index - 1
 end
 
 for key, pool in pairs(pools) do

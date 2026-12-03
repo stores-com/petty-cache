@@ -44,3 +44,7 @@ Index -1 for semaphore key is invalid.
 ```
 
 v5 silently ignored the other cases. If your code releases or consumes an index it never acquired (for example, `undefined` after a failed `acquireLock`), release only the indexes you hold, or catch the error.
+
+## Semaphore errors come from Redis
+
+The scripts report errors as Redis error replies, so errors such as `Semaphore key doesn't exist.` reach you as node-redis's `SimpleError`, a subclass of `Error`, instead of a plain `Error`. The messages are the same. Redis counts these errors in `INFO errorstats` under the message's first word, such as `errorstat_Semaphore`, so a busy pool that runs out of slots shows up there.

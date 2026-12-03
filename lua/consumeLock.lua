@@ -1,17 +1,17 @@
 -- Marks a slot in a semaphore's pool as consumed so it's never used again. At least one slot always stays unconsumed.
 -- KEYS[1] is the semaphore key. ARGV[1] is the slot index.
--- Replies { 'ok' } or { 'error', message }.
+-- Replies with an error if the semaphore doesn't exist or the index isn't one of its slots.
 local data = redis.call('get', KEYS[1])
 
 if not data then
-    return { 'error', 'Semaphore ' .. KEYS[1] .. " doesn't exist." }
+    return redis.error_reply('Semaphore ' .. KEYS[1] .. " doesn't exist.")
 end
 
 local pool = cjson.decode(data)
 local index = tonumber(ARGV[1])
 
 if not index or index % 1 ~= 0 or index < 0 or index >= #pool then
-    return { 'error', 'Index ' .. ARGV[1] .. ' for semaphore ' .. KEYS[1] .. ' is invalid.' }
+    return redis.error_reply('Index ' .. ARGV[1] .. ' for semaphore ' .. KEYS[1] .. ' is invalid.')
 end
 
 pool[index + 1] = { status = 'consumed' }
@@ -30,5 +30,3 @@ if consumed == #pool then
 end
 
 redis.call('set', KEYS[1], cjson.encode(pool))
-
-return { 'ok' }

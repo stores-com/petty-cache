@@ -559,23 +559,6 @@ function PettyCache(options) {
         await this.set(key, data, options);
     };
 
-    /**
-     * Runs a script from the lua folder, resolving with its reply after 'ok' or rejecting with the message it replied with after 'error'.
-     * @param {string} name - The script's file name without the extension.
-     * @param {string[]} keys - The keys the script reads and writes.
-     * @param {Array} args - The script's arguments.
-     * @returns {Promise<Array>}
-     */
-    const runScript = async (name, keys, args) => {
-        const result = await redisClient.eval(scripts[name], { arguments: args.map(String), keys });
-
-        if (result[0] === 'error') {
-            throw new Error(result[1]);
-        }
-
-        return result.slice(1);
-    };
-
     this.semaphore = {
         /**
          * Acquires a slot in an existing semaphore pool. Retries if no slot is currently available.
@@ -613,7 +596,7 @@ function PettyCache(options) {
                 throw new Error(`TTL ${options.ttl} is invalid.`);
             }
 
-            const attempt = () => runScript('acquireLocks', keys, [Date.now(), options.ttl]);
+            const attempt = () => redisClient.eval(scripts.acquireLocks, { arguments: [String(Date.now()), String(options.ttl)], keys });
 
             let attempts = options.retry.times;
 
@@ -636,7 +619,7 @@ function PettyCache(options) {
          * @returns {Promise}
          */
         consumeLock: async (key, index) => {
-            await runScript('consumeLock', [key], [index]);
+            await redisClient.eval(scripts.consumeLock, { arguments: [String(index)], keys: [key] });
         },
         /**
          * Permanently consumes the slots acquired by acquireLocks, as consumeLock does for each.
@@ -655,7 +638,7 @@ function PettyCache(options) {
          * @returns {Promise}
          */
         expand: async (key, size) => {
-            await runScript('expand', [key], [Number(size)]);
+            await redisClient.eval(scripts.expand, { arguments: [String(Number(size))], keys: [key] });
         },
         /**
          * Releases an acquired semaphore slot, marking it available again.
@@ -664,7 +647,7 @@ function PettyCache(options) {
          * @returns {Promise}
          */
         releaseLock: async (key, index) => {
-            await runScript('releaseLock', [key], [index]);
+            await redisClient.eval(scripts.releaseLock, { arguments: [String(index)], keys: [key] });
         },
         /**
          * Releases the slots acquired by acquireLocks, marking each available again.
@@ -682,9 +665,7 @@ function PettyCache(options) {
          * @returns {Promise<Array>} Resolves with the reset pool.
          */
         reset: async (key) => {
-            const reply = await runScript('reset', [key], []);
-
-            return JSON.parse(reply[0]);
+            return JSON.parse(await redisClient.eval(scripts.reset, { keys: [key] }));
         },
         /**
          * Retrieves an existing semaphore pool, or creates one if it doesn't exist.
