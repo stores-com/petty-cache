@@ -8,7 +8,7 @@ v5 changes a pool by reading it, changing it in your app and writing it back whi
 
 ## Redis must run the scripts
 
-Every semaphore function except `retrieveOrCreate` changes a pool with a Lua script run by `EVAL`. `retrieveOrCreate` uses `EVAL` only to release the mutex it takes to create a pool. The scripts call only `GET`, `SET` and `DEL`, the commands v5 used, so check that:
+Every semaphore function except `retrieveOrCreate` changes a pool with a Lua script run by `EVAL`. `retrieveOrCreate` uses `EVAL` only to release the mutex it takes to create a pool. The scripts call only `GET`, `SET` and `DEL`. Check that:
 
 - The Redis user may run `EVAL` (the `@scripting` ACL category), and any proxy between your app and Redis passes it through.
 - On a clustered Redis, every key passed to one `acquireLocks` call has to hash to the same slot. Give semaphores you acquire together a shared hash tag, such as `{semaphores}:offer-1` and `{semaphores}:offer-2`.
@@ -35,14 +35,14 @@ v5 stored such a slot anyway, so it either expired at once or never did.
 
 ## Invalid slot indexes are rejected
 
-`releaseLock` and `consumeLock` reject any index that isn't a slot in the pool: a negative, fractional or missing (`undefined`) index, as well as one past the end. The error is the same one v5 used for an index past the end:
+`releaseLock` and `consumeLock` reject any index that isn't a slot in the pool, such as a negative, fractional or missing (`undefined`) index:
 
 ```
 Index -1 for semaphore key is invalid.
 ```
 
-v5 silently ignored the other cases. If your code releases or consumes an index it never acquired (for example, `undefined` after a failed `acquireLock`), release only the indexes you hold, or catch the error.
+v5 ignored these. If your code releases or consumes an index it never acquired (for example, `undefined` after a failed `acquireLock`), release only the indexes you hold, or catch the error.
 
 ## Semaphore errors come from Redis
 
-The scripts report errors as Redis error replies, so errors such as `Semaphore key doesn't exist.` reach you as node-redis's `SimpleError`, a subclass of `Error`, instead of a plain `Error`. The messages are the same. Redis counts these errors in `INFO errorstats` under the message's first word, such as `errorstat_Semaphore`, so a busy pool that runs out of slots shows up there.
+The scripts report errors as Redis error replies, so errors such as `Semaphore key doesn't exist.` reach you as node-redis's `SimpleError`, a subclass of `Error`, instead of a plain `Error`. Redis counts these errors in `INFO errorstats` under the message's first word, such as `errorstat_Semaphore`, so a busy pool that runs out of slots shows up there.

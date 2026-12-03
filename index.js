@@ -634,11 +634,11 @@ function PettyCache(options) {
         /**
          * Increases the size of an existing semaphore pool. Cannot shrink a pool.
          * @param {string} key - The semaphore key.
-         * @param {number} size - The desired pool size, up to 100,000 (must be >= current size).
+         * @param {number} size - The desired pool size (must be >= current size).
          * @returns {Promise}
          */
         expand: async (key, size) => {
-            await redisClient.eval(scripts.expand, { arguments: [String(Number(size))], keys: [key] });
+            await redisClient.eval(scripts.expand, { arguments: [String(size)], keys: [key] });
         },
         /**
          * Releases an acquired semaphore slot, marking it available again.

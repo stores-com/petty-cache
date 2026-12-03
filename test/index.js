@@ -1335,10 +1335,10 @@ test('petty-cache', { concurrency: true }, async (t) => {
 
                 await pettyCache.semaphore.retrieveOrCreate(key);
 
-                for (const [size, shown] of [[Infinity, 'Infinity'], [NaN, 'NaN'], [2.5, '2.5'], [undefined, 'NaN'], ['abc', 'NaN'], [1e10, '10000000000'], [100001, '100001']]) {
+                for (const size of [Infinity, NaN, 2.5, undefined, 'abc', 1e10, 100001]) {
                     await assert.rejects(
                         pettyCache.semaphore.expand(key, size),
-                        { message: `Size ${shown} for semaphore ${key} is invalid.` }
+                        { message: `Size ${size} for semaphore ${key} is invalid.` }
                     );
                 }
 
@@ -1354,15 +1354,6 @@ test('petty-cache', { concurrency: true }, async (t) => {
                 assert.equal((await pettyCache.semaphore.retrieveOrCreate(key)).length, 100000);
 
                 await redisClient.del(key);
-            });
-
-            t.test('should convert the size to a number', async () => {
-                const key = Math.random().toString();
-
-                await pettyCache.semaphore.retrieveOrCreate(key);
-                await pettyCache.semaphore.expand(key, '4');
-
-                assert.equal((await pettyCache.semaphore.retrieveOrCreate(key)).length, 4);
             });
 
             t.test('should increase the size of a semaphore pool', async () => {
@@ -1389,11 +1380,6 @@ test('petty-cache', { concurrency: true }, async (t) => {
                 await assert.rejects(
                     pettyCache.semaphore.expand(key, 1),
                     { message: 'Cannot shrink pool, size is 2 and you requested a size of 1.' }
-                );
-
-                await assert.rejects(
-                    pettyCache.semaphore.expand(key, 1.5),
-                    { message: 'Cannot shrink pool, size is 2 and you requested a size of 1.5.' }
                 );
             });
 

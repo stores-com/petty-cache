@@ -416,7 +416,7 @@ await pettyCache.semaphore.consumeLocks(['a', 'b'], indexes);
 
 ### pettyCache.semaphore.expand(key, size)
 
-Expand the number of locks in the specified semaphore's pool, up to 100,000.
+Expand the number of locks in the specified semaphore's pool.
 
 ```javascript
 await pettyCache.semaphore.expand(key, 100);
