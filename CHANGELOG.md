@@ -6,6 +6,21 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [6.0.0] - 2026-12-03
+See the [v5 to v6 migration guide](docs/v5-to-v6.md).
+### Added
+- `pettyCache.semaphore.acquireLocks(keys, [options])` acquires a lock from each of several semaphores in one atomic Redis step, or from none of them. A caller never holds some pools' locks while it waits for another, so two callers can't each hold a lock the other needs. It retries the whole set with the same options as `acquireLock`, and resolves with the indexes in the order of `keys`.
+- `pettyCache.semaphore.consumeLocks(keys, indexes)` and `pettyCache.semaphore.releaseLocks(keys, indexes)` consume or release the locks `acquireLocks` resolved with, in one Redis step. A key that fails doesn't stop the others, and they reject with the first failure in the order of `keys`.
+### Changed
+- `acquireLock`, `consumeLock`, `expand`, `releaseLock` and `reset` each run as one Lua script in Redis, instead of reading and writing the pool from Node under its `lock:<key>` mutex. Each is a single atomic Redis call, and none of them takes or waits for that mutex anymore, so apps on v5 and v6 can't share semaphores: upgrade them together.
+- Every semaphore function except `retrieveOrCreate` needs Redis to run scripts. The scripts call only `GET`, `SET` and `DEL`, but the Redis user needs the `@scripting` ACL category for `EVAL`. On a clustered Redis, every key passed to one `acquireLocks` call has to share a single hash tag.
+- `retrieveOrCreate` takes the pool's mutex only to create a pool, so reading an existing pool no longer waits on other callers.
+- `expand` rejects a size over 100,000. It grows the pool inside Redis, so the cap stops a runaway size such as `expand(key, Infinity)` from holding up Redis. Every script decodes the whole pool on each call, roughly 0.2 ms per 1,000 slots.
+- `acquireLock` and `acquireLocks` reject an invalid `ttl`, such as `undefined`, `NaN`, `Infinity` or a string.
+- The scripts report errors as Redis error replies, so errors such as `Semaphore <key> doesn't exist.` reach you as node-redis `SimpleError`s, a subclass of `Error`. Redis counts them in `INFO errorstats` under the message's first word, such as `errorstat_Semaphore`.
+- `releaseLock` and `consumeLock` reject an index that isn't a slot in the pool, including a negative, fractional or missing index. v5 ignored those.
+- Redis scripts live in the `lua` folder, including the one that releases a `mutex.lock` handle. The package reads that folder when it loads, so a bundler has to ship the folder with the code.
+
 ## [5.1.1] - 2026-10-26
 ### Fixed
 - Disposing a `pettyCache.mutex.lock()` handle no longer rejects when Redis fails. The error is ignored and the lock expires via its TTL, as with the semaphore functions. Before, an `await using` block threw after its work succeeded, or wrapped its own error in a `SuppressedError`.

@@ -1,5 +1,6 @@
 const test = require('node:test');
 const assert = require('node:assert');
+const events = require('node:events');
 const timers = require('node:timers/promises');
 
 const memoryCache = require('memory-cache');
@@ -1020,6 +1021,21 @@ test('petty-cache', { concurrency: true }, async (t) => {
 
     t.test('PettyCache.semaphore', { concurrency: true }, async (t) => {
         t.test('PettyCache.semaphore.acquireLock', { concurrency: true }, async (t) => {
+            t.test('should reject a ttl that is not a number', async () => {
+                const key = Math.random().toString();
+
+                await pettyCache.semaphore.retrieveOrCreate(key);
+
+                for (const ttl of [undefined, NaN, Infinity, '1000']) {
+                    await assert.rejects(
+                        pettyCache.semaphore.acquireLock(key, { ttl }),
+                        { message: `TTL ${ttl} is invalid.` }
+                    );
+                }
+
+                assert.deepEqual(await pettyCache.semaphore.retrieveOrCreate(key), [{ status: 'available' }]);
+            });
+
             t.test('should aquire a lock', async () => {
                 const key = Math.random().toString();
 
@@ -1080,7 +1096,117 @@ test('petty-cache', { concurrency: true }, async (t) => {
             });
         });
 
+        t.test('PettyCache.semaphore.acquireLocks', { concurrency: true }, async (t) => {
+            t.test('should acquire a lock in every semaphore', async () => {
+                const keys = [Math.random().toString(), Math.random().toString()];
+
+                await pettyCache.semaphore.retrieveOrCreate(keys[0], { size: 2 });
+                await pettyCache.semaphore.retrieveOrCreate(keys[1]);
+
+                assert.deepEqual(await pettyCache.semaphore.acquireLocks(keys), [0, 0]);
+                assert.deepEqual(await pettyCache.semaphore.acquireLocks([keys[0]]), [1]);
+
+                await assert.rejects(pettyCache.semaphore.acquireLock(keys[1]));
+            });
+
+            t.test('should not acquire any locks when a semaphore has no available slots', async () => {
+                const keys = [Math.random().toString(), Math.random().toString()];
+
+                await pettyCache.semaphore.retrieveOrCreate(keys[0]);
+                await pettyCache.semaphore.retrieveOrCreate(keys[1]);
+
+                assert.equal(await pettyCache.semaphore.acquireLock(keys[1]), 0);
+
+                await assert.rejects(
+                    pettyCache.semaphore.acquireLocks(keys),
+                    { message: `Semaphore ${keys[1]} doesn't have any available slots.` }
+                );
+
+                assert.equal(await pettyCache.semaphore.acquireLock(keys[0]), 0);
+            });
+
+            t.test('should acquire a lock for each time a key is listed', async () => {
+                const key = Math.random().toString();
+
+                await pettyCache.semaphore.retrieveOrCreate(key, { size: 2 });
+
+                assert.deepEqual(await pettyCache.semaphore.acquireLocks([key, key]), [0, 1]);
+
+                await assert.rejects(
+                    pettyCache.semaphore.acquireLocks([key]),
+                    { message: `Semaphore ${key} doesn't have any available slots.` }
+                );
+            });
+
+            t.test('should acquire a lock after ttl', async () => {
+                const key = Math.random().toString();
+
+                await pettyCache.semaphore.retrieveOrCreate(key);
+
+                assert.deepEqual(await pettyCache.semaphore.acquireLocks([key], { ttl: 500 }), [0]);
+
+                await assert.rejects(pettyCache.semaphore.acquireLocks([key]));
+
+                await timers.setTimeout(501);
+
+                assert.deepEqual(await pettyCache.semaphore.acquireLocks([key]), [0]);
+            });
+
+            t.test('should retry until every semaphore has an available slot', async () => {
+                const keys = [Math.random().toString(), Math.random().toString()];
+
+                await pettyCache.semaphore.retrieveOrCreate(keys[0]);
+                await pettyCache.semaphore.retrieveOrCreate(keys[1]);
+
+                await pettyCache.semaphore.acquireLock(keys[1], { ttl: 500 });
+
+                assert.deepEqual(await pettyCache.semaphore.acquireLocks(keys, { retry: { interval: 200, times: 10 } }), [0, 0]);
+            });
+
+            t.test('should resolve with the indexes in the order of the keys', async () => {
+                const keys = [Math.random().toString(), Math.random().toString()];
+
+                await pettyCache.semaphore.retrieveOrCreate(keys[0], { size: 2 });
+                await pettyCache.semaphore.retrieveOrCreate(keys[1], { size: 2 });
+
+                assert.equal(await pettyCache.semaphore.acquireLock(keys[0]), 0);
+                assert.deepEqual(await pettyCache.semaphore.acquireLocks(keys), [1, 0]);
+            });
+
+            t.test('should resolve with no locks when no keys are given', async () => {
+                assert.deepEqual(await pettyCache.semaphore.acquireLocks([]), []);
+            });
+
+            t.test('should fail if a semaphore does not exist', async () => {
+                const keys = [Math.random().toString(), Math.random().toString()];
+
+                await pettyCache.semaphore.retrieveOrCreate(keys[0]);
+
+                await assert.rejects(
+                    pettyCache.semaphore.acquireLocks(keys),
+                    { message: `Semaphore ${keys[1]} doesn't exist.` }
+                );
+
+                assert.equal(await pettyCache.semaphore.acquireLock(keys[0]), 0);
+            });
+        });
+
         t.test('PettyCache.semaphore.consumeLock', { concurrency: true }, async (t) => {
+            t.test('should fail to consume a lock at a negative, fractional or missing index', async () => {
+                const key = Math.random().toString();
+
+                await pettyCache.semaphore.retrieveOrCreate(key, { size: 2 });
+
+                for (const index of [-1, 0.5, undefined, null]) {
+                    await assert.rejects(
+                        pettyCache.semaphore.consumeLock(key, index),
+                        { message: `Index ${index} for semaphore ${key} is invalid.` }
+                    );
+                }
+
+                assert.deepEqual(await pettyCache.semaphore.retrieveOrCreate(key), [{ status: 'available' }, { status: 'available' }]);
+            });
+
             t.test('should consume a lock', async () => {
                 const key = Math.random().toString();
 
@@ -1135,7 +1261,102 @@ test('petty-cache', { concurrency: true }, async (t) => {
             });
         });
 
+        t.test('PettyCache.semaphore.consumeLocks', { concurrency: true }, async (t) => {
+            t.test('should consume a lock in every semaphore', async () => {
+                const keys = [Math.random().toString(), Math.random().toString()];
+
+                await pettyCache.semaphore.retrieveOrCreate(keys[0], { size: 2 });
+                await pettyCache.semaphore.retrieveOrCreate(keys[1], { size: 2 });
+
+                const indexes = await pettyCache.semaphore.acquireLocks(keys);
+
+                await pettyCache.semaphore.consumeLocks(keys, indexes);
+
+                for (const key of keys) {
+                    assert.deepEqual(await pettyCache.semaphore.retrieveOrCreate(key), [{ status: 'consumed' }, { status: 'available' }]);
+                }
+
+                assert.deepEqual(await pettyCache.semaphore.acquireLocks(keys), [1, 1]);
+
+                await assert.rejects(
+                    pettyCache.semaphore.acquireLocks([keys[0]]),
+                    { message: `Semaphore ${keys[0]} doesn't have any available slots.` }
+                );
+            });
+
+            t.test('should fail if a semaphore does not exist', async () => {
+                const key = Math.random().toString();
+
+                await assert.rejects(
+                    pettyCache.semaphore.consumeLocks([key], [0]),
+                    { message: `Semaphore ${key} doesn't exist.` }
+                );
+            });
+
+            t.test('should reject with the first failure in the order of the keys', async () => {
+                const key = Math.random().toString();
+                const missing = Math.random().toString();
+
+                await pettyCache.semaphore.retrieveOrCreate(key);
+
+                await assert.rejects(
+                    pettyCache.semaphore.consumeLocks([key, missing], [5, 0]),
+                    { message: `Index 5 for semaphore ${key} is invalid.` }
+                );
+
+                await assert.rejects(
+                    pettyCache.semaphore.consumeLocks([missing, key], [0, 5]),
+                    { message: `Semaphore ${missing} doesn't exist.` }
+                );
+            });
+
+            t.test('should consume every other lock when one fails', async () => {
+                const keys = [Math.random().toString(), Math.random().toString()];
+                const missing = Math.random().toString();
+
+                await pettyCache.semaphore.retrieveOrCreate(keys[0], { size: 2 });
+                await pettyCache.semaphore.retrieveOrCreate(keys[1], { size: 2 });
+
+                const indexes = await pettyCache.semaphore.acquireLocks(keys);
+
+                await assert.rejects(
+                    pettyCache.semaphore.consumeLocks([keys[0], missing, keys[1]], [indexes[0], 0, indexes[1]]),
+                    { message: `Semaphore ${missing} doesn't exist.` }
+                );
+
+                for (const key of keys) {
+                    assert.deepEqual(await pettyCache.semaphore.retrieveOrCreate(key), [{ status: 'consumed' }, { status: 'available' }]);
+                }
+            });
+        });
+
         t.test('PettyCache.semaphore.expand', { concurrency: true }, async (t) => {
+            t.test('should reject a size that is not a whole number up to 100,000', async () => {
+                const key = Math.random().toString();
+
+                await pettyCache.semaphore.retrieveOrCreate(key);
+
+                for (const size of [Infinity, NaN, 2.5, undefined, 'abc', 1e10, 100001]) {
+                    await assert.rejects(
+                        pettyCache.semaphore.expand(key, size),
+                        { message: `Size ${size} for semaphore ${key} is invalid.` }
+                    );
+                }
+
+                assert.deepEqual(await pettyCache.semaphore.retrieveOrCreate(key), [{ status: 'available' }]);
+            });
+
+            t.test('should expand a pool to 100,000 slots', async () => {
+                const key = Math.random().toString();
+
+                await pettyCache.semaphore.retrieveOrCreate(key);
+                await pettyCache.semaphore.expand(key, 100000);
+
+                assert.equal((await pettyCache.semaphore.retrieveOrCreate(key)).length, 100000);
+
+                await redisClient.del(key);
+            });
+
             t.test('should increase the size of a semaphore pool', async () => {
                 const key = Math.random().toString();
 
@@ -1188,6 +1409,21 @@ test('petty-cache', { concurrency: true }, async (t) => {
         });
 
         t.test('PettyCache.semaphore.releaseLock', { concurrency: true }, async (t) => {
+            t.test('should fail to release a lock at a negative, fractional or missing index', async () => {
+                const key = Math.random().toString();
+
+                await pettyCache.semaphore.retrieveOrCreate(key, { size: 2 });
+
+                for (const index of [-1, 0.5, undefined, null]) {
+                    await assert.rejects(
+                        pettyCache.semaphore.releaseLock(key, index),
+                        { message: `Index ${index} for semaphore ${key} is invalid.` }
+                    );
+                }
+
+                assert.deepEqual(await pettyCache.semaphore.retrieveOrCreate(key), [{ status: 'available' }, { status: 'available' }]);
+            });
+
             t.test('should release a lock', async () => {
                 const key = Math.random().toString();
 
@@ -1221,6 +1457,80 @@ test('petty-cache', { concurrency: true }, async (t) => {
                 await assert.rejects(
                     pettyCache.semaphore.releaseLock(key, 10),
                     { message: `Semaphore ${key} doesn't exist.` }
+                );
+            });
+        });
+
+        t.test('PettyCache.semaphore.releaseLocks', { concurrency: true }, async (t) => {
+            t.test('should release a lock in every semaphore', async () => {
+                const keys = [Math.random().toString(), Math.random().toString()];
+
+                await pettyCache.semaphore.retrieveOrCreate(keys[0]);
+                await pettyCache.semaphore.retrieveOrCreate(keys[1]);
+
+                const indexes = await pettyCache.semaphore.acquireLocks(keys);
+
+                await assert.rejects(pettyCache.semaphore.acquireLocks(keys));
+
+                await pettyCache.semaphore.releaseLocks(keys, indexes);
+
+                assert.deepEqual(await pettyCache.semaphore.acquireLocks(keys), [0, 0]);
+            });
+
+            t.test('should fail if a semaphore does not exist', async () => {
+                const key = Math.random().toString();
+
+                await assert.rejects(
+                    pettyCache.semaphore.releaseLocks([key], [0]),
+                    { message: `Semaphore ${key} doesn't exist.` }
+                );
+            });
+
+            t.test('should release two locks from a semaphore listed twice', async () => {
+                const key = Math.random().toString();
+
+                await pettyCache.semaphore.retrieveOrCreate(key, { size: 2 });
+
+                const indexes = await pettyCache.semaphore.acquireLocks([key, key]);
+
+                await pettyCache.semaphore.releaseLocks([key, key], indexes);
+
+                assert.deepEqual(await pettyCache.semaphore.retrieveOrCreate(key), [{ status: 'available' }, { status: 'available' }]);
+            });
+
+            t.test('should release every other lock when one fails', async () => {
+                const keys = [Math.random().toString(), Math.random().toString()];
+                const missing = Math.random().toString();
+
+                await pettyCache.semaphore.retrieveOrCreate(keys[0]);
+                await pettyCache.semaphore.retrieveOrCreate(keys[1]);
+
+                const indexes = await pettyCache.semaphore.acquireLocks(keys);
+
+                await assert.rejects(
+                    pettyCache.semaphore.releaseLocks([keys[0], missing, keys[1]], [indexes[0], 0, indexes[1]]),
+                    { message: `Semaphore ${missing} doesn't exist.` }
+                );
+
+                for (const key of keys) {
+                    assert.deepEqual(await pettyCache.semaphore.retrieveOrCreate(key), [{ status: 'available' }]);
+                }
+            });
+
+            t.test('should reject with the first failure in the order of the keys', async () => {
+                const key = Math.random().toString();
+                const missing = Math.random().toString();
+
+                await pettyCache.semaphore.retrieveOrCreate(key);
+
+                await assert.rejects(
+                    pettyCache.semaphore.releaseLocks([key, missing], [5, 0]),
+                    { message: `Index 5 for semaphore ${key} is invalid.` }
+                );
+
+                await assert.rejects(
+                    pettyCache.semaphore.releaseLocks([missing, key], [0, 5]),
+                    { message: `Semaphore ${missing} doesn't exist.` }
                 );
             });
         });
@@ -1284,6 +1594,26 @@ test('petty-cache', { concurrency: true }, async (t) => {
                 assert(retrieved.every(s => s.status === 'available'));
             });
 
+            t.test('should reject a size that is not a whole number without creating the semaphore', async () => {
+                const key = Math.random().toString();
+
+                await assert.rejects(
+                    pettyCache.semaphore.retrieveOrCreate(key, { size: 2.5 }),
+                    { message: 'Invalid array length', name: 'RangeError' }
+                );
+
+                assert.equal(await redisClient.exists(`lock:${key}`), 0);
+
+                await assert.rejects(
+                    pettyCache.semaphore.retrieveOrCreate(key, { size: async () => NaN }),
+                    { message: 'Invalid array length', name: 'RangeError' }
+                );
+
+                assert.equal(await redisClient.exists(`lock:${key}`), 0);
+                assert.equal(await redisClient.get(key), null);
+                assert.equal((await pettyCache.semaphore.retrieveOrCreate(key, { size: 2 })).length, 2);
+            });
+
             t.test('should retrieve an existing semaphore regardless of the specified size', async () => {
                 const key = Math.random().toString();
 
@@ -1294,6 +1624,54 @@ test('petty-cache', { concurrency: true }, async (t) => {
                 assert(semaphore);
                 assert.equal(semaphore.length, 1);
                 assert(semaphore.every(s => s.status === 'available'));
+            });
+
+            t.test('should retrieve an existing semaphore without waiting for its mutex', async () => {
+                const key = Math.random().toString();
+
+                await pettyCache.semaphore.retrieveOrCreate(key, { size: 2 });
+
+                const lock = await pettyCache.mutex.lock(`lock:${key}`, { ttl: 3000 });
+                const start = Date.now();
+
+                assert.equal((await pettyCache.semaphore.retrieveOrCreate(key)).length, 2);
+                assert(Date.now() - start < 1000);
+
+                await lock[Symbol.asyncDispose]();
+            });
+
+            t.test('should run the size function once when callers create a semaphore at the same time', async () => {
+                const key = Math.random().toString();
+                let calls = 0;
+
+                const size = async () => {
+                    calls++;
+                    await timers.setTimeout(200);
+
+                    return 2;
+                };
+
+                const pools = await Promise.all(Array.from({ length: 5 }, () => pettyCache.semaphore.retrieveOrCreate(key, { size })));
+
+                assert.equal(calls, 1);
+                pools.forEach(pool => assert.equal(pool.length, 2));
+            });
+
+            t.test('should keep a semaphore another caller created while its size function ran', async () => {
+                const key = Math.random().toString();
+                const theirs = [{ status: 'acquired', ttl: Date.now() + 10000 }, { status: 'available' }];
+
+                const pool = await pettyCache.semaphore.retrieveOrCreate(key, {
+                    size: async () => {
+                        // Another caller creates the pool, as if this caller's mutex had expired
+                        await redisClient.set(key, JSON.stringify(theirs));
+
+                        return 5;
+                    }
+                });
+
+                assert.deepEqual(pool, theirs);
+                assert.deepEqual(JSON.parse(await redisClient.get(key)), theirs);
             });
         });
 
@@ -1657,29 +2035,30 @@ test('petty-cache', { concurrency: true }, async (t) => {
             assert.strictEqual(await redisClient.get(key), null);
         });
     });
+});
 
-    t.test('Benchmark', { concurrency: true }, async (t) => {
-        const emojis = require('./emojis.json');
+// Runs after the other tests, so its 500 GETs on the shared connection can't delay a test that holds a 1 second mutex
+test('Benchmark', async (t) => {
+    const emojis = require('./emojis.json');
 
-        t.test('PettyCache should be faster than node-redis', async () => {
-            const pettyCacheKey = Math.random().toString();
-            const redisKey = Math.random().toString();
-            const redisStart = Date.now();
+    t.test('PettyCache should be faster than node-redis', async () => {
+        const pettyCacheKey = Math.random().toString();
+        const redisKey = Math.random().toString();
+        const redisStart = Date.now();
 
-            await redisClient.pSetEx(redisKey, 30000, JSON.stringify(emojis));
+        await redisClient.pSetEx(redisKey, 30000, JSON.stringify(emojis));
 
-            await Promise.all(Array.from({ length: 500 }, () => redisClient.get(redisKey).then(data => JSON.parse(data))));
+        await Promise.all(Array.from({ length: 500 }, () => redisClient.get(redisKey).then(data => JSON.parse(data))));
 
-            const redisEnd = Date.now();
-            const pettyCacheStart = Date.now();
+        const redisEnd = Date.now();
+        const pettyCacheStart = Date.now();
 
-            await pettyCache.set(pettyCacheKey, emojis);
-            await Promise.all(Array.from({ length: 500 }, () => pettyCache.get(pettyCacheKey)));
+        await pettyCache.set(pettyCacheKey, emojis);
+        await Promise.all(Array.from({ length: 500 }, () => pettyCache.get(pettyCacheKey)));
 
-            const pettyCacheEnd = Date.now();
+        const pettyCacheEnd = Date.now();
 
-            assert(pettyCacheEnd - pettyCacheStart < redisEnd - redisStart);
-        });
+        assert(pettyCacheEnd - pettyCacheStart < redisEnd - redisStart);
     });
 });
 
@@ -1903,84 +2282,84 @@ test('PettyCache.semaphore.retrieveOrCreate should return error if Redis GET fai
     stubClient.get = originalGet;
 });
 
-test('PettyCache.semaphore.acquireLock should return error if Redis GET fails', async () => {
+test('PettyCache.semaphore.acquireLock should return error if Redis EVAL fails', async () => {
     const stubClient = redis.createClient();
-    const originalGet = stubClient.get.bind(stubClient);
+    const originalEval = stubClient.eval.bind(stubClient);
 
-    stubClient.get = () => Promise.reject(new Error('Redis GET error'));
+    stubClient.eval = () => Promise.reject(new Error('Redis EVAL error'));
 
     const pettyCache = new PettyCache(stubClient);
 
     await assert.rejects(
         pettyCache.semaphore.acquireLock(Math.random().toString()),
-        { message: 'Redis GET error' }
+        { message: 'Redis EVAL error' }
     );
 
-    stubClient.get = originalGet;
+    stubClient.eval = originalEval;
 });
 
-test('PettyCache.semaphore.consumeLock should return error if Redis GET fails', async () => {
+test('PettyCache.semaphore.consumeLock should return error if Redis EVAL fails', async () => {
     const stubClient = redis.createClient();
-    const originalGet = stubClient.get.bind(stubClient);
+    const originalEval = stubClient.eval.bind(stubClient);
 
-    stubClient.get = () => Promise.reject(new Error('Redis GET error'));
+    stubClient.eval = () => Promise.reject(new Error('Redis EVAL error'));
 
     const pettyCache = new PettyCache(stubClient);
 
     await assert.rejects(
         pettyCache.semaphore.consumeLock(Math.random().toString(), 0),
-        { message: 'Redis GET error' }
+        { message: 'Redis EVAL error' }
     );
 
-    stubClient.get = originalGet;
+    stubClient.eval = originalEval;
 });
 
-test('PettyCache.semaphore.expand should return error if Redis GET fails', async () => {
+test('PettyCache.semaphore.expand should return error if Redis EVAL fails', async () => {
     const stubClient = redis.createClient();
-    const originalGet = stubClient.get.bind(stubClient);
+    const originalEval = stubClient.eval.bind(stubClient);
 
-    stubClient.get = () => Promise.reject(new Error('Redis GET error'));
+    stubClient.eval = () => Promise.reject(new Error('Redis EVAL error'));
 
     const pettyCache = new PettyCache(stubClient);
 
     await assert.rejects(
         pettyCache.semaphore.expand(Math.random().toString(), 10),
-        { message: 'Redis GET error' }
+        { message: 'Redis EVAL error' }
     );
 
-    stubClient.get = originalGet;
+    stubClient.eval = originalEval;
 });
 
-test('PettyCache.semaphore.releaseLock should return error if Redis GET fails', async () => {
+test('PettyCache.semaphore.releaseLock should return error if Redis EVAL fails', async () => {
     const stubClient = redis.createClient();
-    const originalGet = stubClient.get.bind(stubClient);
+    const originalEval = stubClient.eval.bind(stubClient);
 
-    stubClient.get = () => Promise.reject(new Error('Redis GET error'));
+    stubClient.eval = () => Promise.reject(new Error('Redis EVAL error'));
 
     const pettyCache = new PettyCache(stubClient);
 
     await assert.rejects(
         pettyCache.semaphore.releaseLock(Math.random().toString(), 0),
-        { message: 'Redis GET error' }
+        { message: 'Redis EVAL error' }
     );
 
-    stubClient.get = originalGet;
+    stubClient.eval = originalEval;
 });
 
-test('PettyCache.semaphore.reset should return error if Redis GET fails', async () => {
+test('PettyCache.semaphore.reset should return error if Redis EVAL fails', async () => {
     const stubClient = redis.createClient();
-    const originalGet = stubClient.get.bind(stubClient);
+    const originalEval = stubClient.eval.bind(stubClient);
 
-    stubClient.get = () => Promise.reject(new Error('Redis GET error'));
+    stubClient.eval = () => Promise.reject(new Error('Redis EVAL error'));
 
     const pettyCache = new PettyCache(stubClient);
 
     await assert.rejects(
         pettyCache.semaphore.reset(Math.random().toString()),
-        { message: 'Redis GET error' }
+        { message: 'Redis EVAL error' }
     );
 
-    stubClient.get = originalGet;
+    stubClient.eval = originalEval;
 });
 
 test('PettyCache.semaphore.retrieveOrCreate should return error if Redis SET fails', async () => {
@@ -1988,7 +2367,8 @@ test('PettyCache.semaphore.retrieveOrCreate should return error if Redis SET fai
     const originalSet = stubClient.set.bind(stubClient);
 
     stubClient.set = (...args) => {
-        if (args[2] && args[2].NX) {
+        // Let the mutex's SET (the one with a TTL) through
+        if (args[2] && args[2].PX) {
             return originalSet(...args);
         }
 
@@ -2005,140 +2385,6 @@ test('PettyCache.semaphore.retrieveOrCreate should return error if Redis SET fai
     stubClient.set = originalSet;
 });
 
-test('PettyCache.semaphore.acquireLock should return error if Redis SET fails', async () => {
-    const key = Math.random().toString();
-
-    await pettyCache.semaphore.retrieveOrCreate(key);
-
-    const stubClient = redis.createClient();
-    const originalSet = stubClient.set.bind(stubClient);
-
-    stubClient.set = (...args) => {
-        if (args[2] && args[2].NX) {
-            return originalSet(...args);
-        }
-
-        return Promise.reject(new Error('Redis SET error'));
-    };
-
-    const stubCache = new PettyCache(stubClient);
-
-    await assert.rejects(
-        stubCache.semaphore.acquireLock(key),
-        { message: 'Redis SET error' }
-    );
-
-    stubClient.set = originalSet;
-});
-
-test('PettyCache.semaphore.consumeLock should return error if Redis SET fails', async () => {
-    const key = Math.random().toString();
-
-    await pettyCache.semaphore.retrieveOrCreate(key, { size: 2 });
-
-    const index = await pettyCache.semaphore.acquireLock(key);
-
-    const stubClient = redis.createClient();
-    const originalSet = stubClient.set.bind(stubClient);
-
-    stubClient.set = (...args) => {
-        if (args[2] && args[2].NX) {
-            return originalSet(...args);
-        }
-
-        return Promise.reject(new Error('Redis SET error'));
-    };
-
-    const stubCache = new PettyCache(stubClient);
-
-    await assert.rejects(
-        stubCache.semaphore.consumeLock(key, index),
-        { message: 'Redis SET error' }
-    );
-
-    stubClient.set = originalSet;
-});
-
-test('PettyCache.semaphore.expand should return error if Redis SET fails', async () => {
-    const key = Math.random().toString();
-
-    await pettyCache.semaphore.retrieveOrCreate(key, { size: 2 });
-
-    const stubClient = redis.createClient();
-    const originalSet = stubClient.set.bind(stubClient);
-
-    stubClient.set = (...args) => {
-        if (args[2] && args[2].NX) {
-            return originalSet(...args);
-        }
-
-        return Promise.reject(new Error('Redis SET error'));
-    };
-
-    const stubCache = new PettyCache(stubClient);
-
-    await assert.rejects(
-        stubCache.semaphore.expand(key, 5),
-        { message: 'Redis SET error' }
-    );
-
-    stubClient.set = originalSet;
-});
-
-test('PettyCache.semaphore.releaseLock should return error if Redis SET fails', async () => {
-    const key = Math.random().toString();
-
-    await pettyCache.semaphore.retrieveOrCreate(key);
-
-    const index = await pettyCache.semaphore.acquireLock(key);
-
-    const stubClient = redis.createClient();
-    const originalSet = stubClient.set.bind(stubClient);
-
-    stubClient.set = (...args) => {
-        if (args[2] && args[2].NX) {
-            return originalSet(...args);
-        }
-
-        return Promise.reject(new Error('Redis SET error'));
-    };
-
-    const stubCache = new PettyCache(stubClient);
-
-    await assert.rejects(
-        stubCache.semaphore.releaseLock(key, index),
-        { message: 'Redis SET error' }
-    );
-
-    stubClient.set = originalSet;
-});
-
-test('PettyCache.semaphore.reset should return error if Redis SET fails', async () => {
-    const key = Math.random().toString();
-
-    await pettyCache.semaphore.retrieveOrCreate(key);
-
-    const stubClient = redis.createClient();
-    const originalSet = stubClient.set.bind(stubClient);
-
-    stubClient.set = (...args) => {
-        if (args[2] && args[2].NX) {
-            return originalSet(...args);
-        }
-
-        return Promise.reject(new Error('Redis SET error'));
-    };
-
-    const stubCache = new PettyCache(stubClient);
-
-    await assert.rejects(
-        stubCache.semaphore.reset(key),
-        { message: 'Redis SET error' }
-    );
-
-    stubClient.set = originalSet;
-});
-
 test('PettyCache.semaphore.retrieveOrCreate should return error if mutex lock fails', async () => {
     const stubClient = redis.createClient();
     const stubCache = new PettyCache(stubClient);
@@ -2147,66 +2393,6 @@ test('PettyCache.semaphore.retrieveOrCreate should return error if mutex lock fa
 
     await assert.rejects(
         stubCache.semaphore.retrieveOrCreate(Math.random().toString()),
-        { message: 'mutex lock error' }
-    );
-});
-
-test('PettyCache.semaphore.acquireLock should return error if mutex lock fails', async () => {
-    const stubClient = redis.createClient();
-    const stubCache = new PettyCache(stubClient);
-
-    stubCache.mutex.lock = () => Promise.reject(new Error('mutex lock error'));
-
-    await assert.rejects(
-        stubCache.semaphore.acquireLock(Math.random().toString()),
-        { message: 'mutex lock error' }
-    );
-});
-
-test('PettyCache.semaphore.consumeLock should return error if mutex lock fails', async () => {
-    const stubClient = redis.createClient();
-    const stubCache = new PettyCache(stubClient);
-
-    stubCache.mutex.lock = () => Promise.reject(new Error('mutex lock error'));
-
-    await assert.rejects(
-        stubCache.semaphore.consumeLock(Math.random().toString(), 0),
-        { message: 'mutex lock error' }
-    );
-});
-
-test('PettyCache.semaphore.expand should return error if mutex lock fails', async () => {
-    const stubClient = redis.createClient();
-    const stubCache = new PettyCache(stubClient);
-
-    stubCache.mutex.lock = () => Promise.reject(new Error('mutex lock error'));
-
-    await assert.rejects(
-        stubCache.semaphore.expand(Math.random().toString(), 10),
-        { message: 'mutex lock error' }
-    );
-});
-
-test('PettyCache.semaphore.releaseLock should return error if mutex lock fails', async () => {
-    const stubClient = redis.createClient();
-    const stubCache = new PettyCache(stubClient);
-
-    stubCache.mutex.lock = () => Promise.reject(new Error('mutex lock error'));
-
-    await assert.rejects(
-        stubCache.semaphore.releaseLock(Math.random().toString(), 0),
-        { message: 'mutex lock error' }
-    );
-});
-
-test('PettyCache.semaphore.reset should return error if mutex lock fails', async () => {
-    const stubClient = redis.createClient();
-    const stubCache = new PettyCache(stubClient);
-
-    stubCache.mutex.lock = () => Promise.reject(new Error('mutex lock error'));
-
-    await assert.rejects(
-        stubCache.semaphore.reset(Math.random().toString()),
         { message: 'mutex lock error' }
     );
 });
@@ -2392,4 +2578,15 @@ test('PettyCache.close should stop refresh intervals and close the client', asyn
 
     // Closing again is a no-op
     await newPettyCache.close();
+});
+
+test('PettyCache should warn when it cannot connect to Redis', async (t) => {
+    const client = redis.createClient({ socket: { port: 1, reconnectStrategy: false } });
+    const warn = t.mock.method(console, 'warn', () => {});
+    const unreachable = new PettyCache(client);
+
+    await events.once(client, 'error');
+    await assert.rejects(unreachable.get(Math.random().toString()), { message: 'The client is closed' });
+
+    assert.match(warn.mock.calls[0].arguments[0], /^Warning: Redis reported a client error: /);
 });

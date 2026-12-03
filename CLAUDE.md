@@ -36,6 +36,7 @@ npm install
 
 ### Core Structure
 - **Main Entry**: `index.js` - Contains the PettyCache class and all public API methods
+- **Lua Scripts**: `lua/` - Redis scripts that `index.js` loads by file name and runs with EVAL: every change to a semaphore pool except `retrieveOrCreate`'s, plus `releaseMutex.lua` for the `mutex.lock` handle's release
 - **Test Suite**: `test/index.js` - Comprehensive node:test suite testing all cache operations, mutex, and semaphore functionality
 - **Dependencies**:
   - `redis` (v6) - Redis client for distributed caching; petty-cache connects it automatically
@@ -57,7 +58,7 @@ npm install
 ### API Methods Structure
 - **Cache Operations**: `get`, `set`, `fetch`, `bulkGet`, `bulkSet`, `bulkFetch`, `patch`, `fetchAndRefresh`
 - **Mutex Operations**: `mutex.lock`, `mutex.unlock`
-- **Semaphore Operations**: `semaphore.retrieveOrCreate`, `semaphore.acquireLock`, `semaphore.releaseLock`, `semaphore.consumeLock`, `semaphore.expand`, `semaphore.reset`
+- **Semaphore Operations**: `semaphore.retrieveOrCreate`, `semaphore.acquireLock`, `semaphore.acquireLocks`, `semaphore.releaseLock`, `semaphore.releaseLocks`, `semaphore.consumeLock`, `semaphore.consumeLocks`, `semaphore.expand`, `semaphore.reset`
 
 ### Testing Requirements
 - Tests require a running Redis instance (automatically set up in CI via GitHub Actions)

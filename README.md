@@ -9,7 +9,7 @@ A cache module for Node.js that uses a two-level cache (in-memory cache for rece
 
 Also includes mutex and semaphore distributed locking primitives.
 
-Upgrading from v4? See the [v4 to v5 migration guide](docs/v4-to-v5.md).
+Upgrading from v5? See the [v5 to v6 migration guide](docs/v5-to-v6.md). Upgrading from v4? See the [v4 to v5 migration guide](docs/v4-to-v5.md).
 
 ## Features
 
@@ -348,6 +348,8 @@ await pettyCache.mutex.unlock('key');
 
 Provides a pool of distributed locks. Once a consumer acquires a lock they have the ability to release the lock back to the pool or mark the lock as "consumed" so that it's not used again.
 
+Every semaphore function except `retrieveOrCreate` runs as a Lua script that decodes and re-encodes the whole pool inside Redis, roughly 0.2 ms per 1,000 locks per call, and other Redis clients wait while it runs. The scripts need a Redis user that may run `EVAL` (the `@scripting` ACL category). On a clustered Redis, every key passed to one `acquireLocks` call has to share a single hash tag, such as `{semaphores}:offer-1` and `{semaphores}:offer-2`.
+
 **Example**
 
 ```javascript
@@ -384,12 +386,32 @@ const index = await pettyCache.semaphore.acquireLock('key', { retry: { interval:
 }
 ```
 
+### pettyCache.semaphore.acquireLocks(keys, [options])
+
+Acquires a lock from each of several semaphores' pools in one step: either every pool gives up a lock or none does, so a caller never holds some locks while it waits for others. If any pool has no available lock, the whole set is retried a specified number of times. Resolves with the indexes of the acquired locks, in the order of `keys`. A key listed twice acquires two locks from that pool. Because every pool needs a free lock at the same moment, `acquireLocks` can lose to callers that each want one of those locks while the pools are busy, more so the more keys it's given.
+
+```javascript
+const indexes = await pettyCache.semaphore.acquireLocks(['a', 'b'], { retry: { interval: 100, times: 5 }, ttl: 1000 });
+```
+
+**Options**
+
+The same as `acquireLock`.
+
 ### pettyCache.semaphore.consumeLock(key, index)
 
 Mark the lock at the specified index as "consumed" to prevent it from being used again.
 
 ```javascript
 await pettyCache.semaphore.consumeLock('key', index);
+```
+
+### pettyCache.semaphore.consumeLocks(keys, indexes)
+
+Mark the locks acquired by `acquireLocks` as "consumed" to prevent them from being used again, in one step. One that fails doesn't stop the others, and the promise rejects with the first failure.
+
+```javascript
+await pettyCache.semaphore.consumeLocks(['a', 'b'], indexes);
 ```
 
 ### pettyCache.semaphore.expand(key, size)
@@ -406,6 +428,14 @@ Releases the lock at the specified index back to the semaphore's pool so that it
 
 ```javascript
 await pettyCache.semaphore.releaseLock('key', index);
+```
+
+### pettyCache.semaphore.releaseLocks(keys, indexes)
+
+Releases the locks acquired by `acquireLocks` back to their semaphores' pools so that they can be used again, in one step. One that fails doesn't stop the others, and the promise rejects with the first failure. Don't call it again with the same indexes, because another caller may have acquired a lock it already released.
+
+```javascript
+await pettyCache.semaphore.releaseLocks(['a', 'b'], indexes);
 ```
 
 ### pettyCache.semaphore.reset(key)
