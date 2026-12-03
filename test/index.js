@@ -1020,36 +1020,6 @@ test('petty-cache', { concurrency: true }, async (t) => {
 
     t.test('PettyCache.semaphore', { concurrency: true }, async (t) => {
         t.test('PettyCache.semaphore.acquireLock', { concurrency: true }, async (t) => {
-            t.test('should wait while another operation holds the semaphore', async () => {
-                const key = Math.random().toString();
-
-                await pettyCache.semaphore.retrieveOrCreate(key);
-
-                const start = Date.now();
-
-                await pettyCache.mutex.lock(`lock:${key}`, { ttl: 500 });
-
-                assert.equal(await pettyCache.semaphore.acquireLock(key), 0);
-                assert(Date.now() - start >= 400);
-            });
-
-            t.test('should reclaim a slot v5 stored with a null ttl, but not a consumed slot', async () => {
-                const key = Math.random().toString();
-
-                await redisClient.set(key, JSON.stringify([
-                    { status: 'consumed' },
-                    { status: 'acquired', ttl: `${Date.now()}1000` },
-                    { status: 'acquired', ttl: null }
-                ]));
-
-                assert.equal(await pettyCache.semaphore.acquireLock(key), 2);
-
-                await assert.rejects(
-                    pettyCache.semaphore.acquireLock(key),
-                    { message: `Semaphore ${key} doesn't have any available slots.` }
-                );
-            });
-
             t.test('should reject a ttl that is not a number', async () => {
                 const key = Math.random().toString();
 
@@ -1192,38 +1162,6 @@ test('petty-cache', { concurrency: true }, async (t) => {
                 assert.deepEqual(await pettyCache.semaphore.acquireLocks(keys, { retry: { interval: 200, times: 10 } }), [0, 0]);
             });
 
-            t.test('should wait while another operation holds a semaphore', async () => {
-                const key = Math.random().toString();
-
-                await pettyCache.semaphore.retrieveOrCreate(key);
-
-                const start = Date.now();
-
-                await pettyCache.mutex.lock(`lock:${key}`, { ttl: 500 });
-
-                assert.deepEqual(await pettyCache.semaphore.acquireLocks([key]), [0]);
-                assert(Date.now() - start >= 400);
-            });
-
-            t.test('should not take any slot while another operation holds a later semaphore', async () => {
-                const keys = [Math.random().toString(), Math.random().toString()];
-
-                await pettyCache.semaphore.retrieveOrCreate(keys[0]);
-                await pettyCache.semaphore.retrieveOrCreate(keys[1]);
-
-                const start = Date.now();
-
-                await pettyCache.mutex.lock(`lock:${keys[1]}`, { ttl: 500 });
-
-                const acquired = pettyCache.semaphore.acquireLocks(keys);
-
-                await timers.setTimeout(200);
-
-                assert.deepEqual(await pettyCache.semaphore.retrieveOrCreate(keys[0]), [{ status: 'available' }]);
-                assert.deepEqual(await acquired, [0, 0]);
-                assert(Date.now() - start >= 400);
-            });
-
             t.test('should resolve with the indexes in the order of the keys', async () => {
                 const keys = [Math.random().toString(), Math.random().toString()];
 
@@ -1232,32 +1170,6 @@ test('petty-cache', { concurrency: true }, async (t) => {
 
                 assert.equal(await pettyCache.semaphore.acquireLock(keys[0]), 0);
                 assert.deepEqual(await pettyCache.semaphore.acquireLocks(keys), [1, 0]);
-            });
-
-            t.test('should time a lock from when it is acquired, not from when the caller started waiting', async () => {
-                const key = Math.random().toString();
-
-                await pettyCache.semaphore.retrieveOrCreate(key);
-                await pettyCache.mutex.lock(`lock:${key}`, { ttl: 500 });
-
-                assert.deepEqual(await pettyCache.semaphore.acquireLocks([key], { ttl: 300 }), [0]);
-
-                await assert.rejects(
-                    pettyCache.semaphore.acquireLock(key),
-                    { message: `Semaphore ${key} doesn't have any available slots.` }
-                );
-            });
-
-            t.test('should fail if another operation holds a semaphore for too long', { timeout: 30000 }, async () => {
-                const key = Math.random().toString();
-
-                await pettyCache.semaphore.retrieveOrCreate(key);
-                await pettyCache.mutex.lock(`lock:${key}`, { ttl: 15000 });
-
-                await assert.rejects(
-                    pettyCache.semaphore.acquireLocks([key]),
-                    { message: `Semaphore ${key} is locked.` }
-                );
             });
 
             t.test('should resolve with no locks when no keys are given', async () => {
@@ -1279,23 +1191,6 @@ test('petty-cache', { concurrency: true }, async (t) => {
         });
 
         t.test('PettyCache.semaphore.consumeLock', { concurrency: true }, async (t) => {
-            t.test('should wait while another operation holds the semaphore', async () => {
-                const key = Math.random().toString();
-
-                await pettyCache.semaphore.retrieveOrCreate(key, { size: 2 });
-
-                assert.equal(await pettyCache.semaphore.acquireLock(key), 0);
-
-                const start = Date.now();
-
-                await pettyCache.mutex.lock(`lock:${key}`, { ttl: 500 });
-                await pettyCache.semaphore.consumeLock(key, 0);
-
-                assert(Date.now() - start >= 400);
-                assert.equal(await pettyCache.semaphore.acquireLock(key), 1);
-                await assert.rejects(pettyCache.semaphore.acquireLock(key));
-            });
-
             t.test('should fail to consume a lock at a negative, fractional or missing index', async () => {
                 const key = Math.random().toString();
 
@@ -1397,7 +1292,7 @@ test('petty-cache', { concurrency: true }, async (t) => {
                 );
             });
 
-            t.test('should consume every other lock before it rejects', async () => {
+            t.test('should consume every other lock when one fails', async () => {
                 const keys = [Math.random().toString(), Math.random().toString()];
                 const missing = Math.random().toString();
 
@@ -1405,16 +1300,11 @@ test('petty-cache', { concurrency: true }, async (t) => {
                 await pettyCache.semaphore.retrieveOrCreate(keys[1], { size: 2 });
 
                 const indexes = await pettyCache.semaphore.acquireLocks(keys);
-                const start = Date.now();
-
-                await pettyCache.mutex.lock(`lock:${keys[0]}`, { ttl: 500 });
 
                 await assert.rejects(
                     pettyCache.semaphore.consumeLocks([keys[0], missing, keys[1]], [indexes[0], 0, indexes[1]]),
                     { message: `Semaphore ${missing} doesn't exist.` }
                 );
-
-                assert(Date.now() - start >= 400);
 
                 for (const key of keys) {
                     assert.deepEqual(await pettyCache.semaphore.retrieveOrCreate(key), [{ status: 'consumed' }, { status: 'available' }]);
@@ -1423,20 +1313,6 @@ test('petty-cache', { concurrency: true }, async (t) => {
         });
 
         t.test('PettyCache.semaphore.expand', { concurrency: true }, async (t) => {
-            t.test('should wait while another operation holds the semaphore', async () => {
-                const key = Math.random().toString();
-
-                await pettyCache.semaphore.retrieveOrCreate(key);
-
-                const start = Date.now();
-
-                await pettyCache.mutex.lock(`lock:${key}`, { ttl: 500 });
-                await pettyCache.semaphore.expand(key, 2);
-
-                assert(Date.now() - start >= 400);
-                assert.equal((await pettyCache.semaphore.retrieveOrCreate(key)).length, 2);
-            });
-
             t.test('should reject a size that is not a whole number up to 100,000', async () => {
                 const key = Math.random().toString();
 
@@ -1529,22 +1405,6 @@ test('petty-cache', { concurrency: true }, async (t) => {
         });
 
         t.test('PettyCache.semaphore.releaseLock', { concurrency: true }, async (t) => {
-            t.test('should wait while another operation holds the semaphore', async () => {
-                const key = Math.random().toString();
-
-                await pettyCache.semaphore.retrieveOrCreate(key);
-
-                assert.equal(await pettyCache.semaphore.acquireLock(key), 0);
-
-                const start = Date.now();
-
-                await pettyCache.mutex.lock(`lock:${key}`, { ttl: 500 });
-                await pettyCache.semaphore.releaseLock(key, 0);
-
-                assert(Date.now() - start >= 400);
-                assert.equal(await pettyCache.semaphore.acquireLock(key), 0);
-            });
-
             t.test('should fail to release a lock at a negative, fractional or missing index', async () => {
                 const key = Math.random().toString();
 
@@ -1622,7 +1482,7 @@ test('petty-cache', { concurrency: true }, async (t) => {
                 );
             });
 
-            t.test('should release every other lock before it rejects', async () => {
+            t.test('should release every other lock when one fails', async () => {
                 const keys = [Math.random().toString(), Math.random().toString()];
                 const missing = Math.random().toString();
 
@@ -1630,16 +1490,11 @@ test('petty-cache', { concurrency: true }, async (t) => {
                 await pettyCache.semaphore.retrieveOrCreate(keys[1]);
 
                 const indexes = await pettyCache.semaphore.acquireLocks(keys);
-                const start = Date.now();
-
-                await pettyCache.mutex.lock(`lock:${keys[0]}`, { ttl: 500 });
 
                 await assert.rejects(
                     pettyCache.semaphore.releaseLocks([keys[0], missing, keys[1]], [indexes[0], 0, indexes[1]]),
                     { message: `Semaphore ${missing} doesn't exist.` }
                 );
-
-                assert(Date.now() - start >= 400);
 
                 for (const key of keys) {
                     assert.deepEqual(await pettyCache.semaphore.retrieveOrCreate(key), [{ status: 'available' }]);
@@ -1651,7 +1506,6 @@ test('petty-cache', { concurrency: true }, async (t) => {
                 const missing = Math.random().toString();
 
                 await pettyCache.semaphore.retrieveOrCreate(key);
-                await pettyCache.mutex.lock(`lock:${key}`, { ttl: 500 });
 
                 await assert.rejects(
                     pettyCache.semaphore.releaseLocks([key, missing], [5, 0]),
@@ -1661,21 +1515,6 @@ test('petty-cache', { concurrency: true }, async (t) => {
         });
 
         t.test('PettyCache.semaphore.reset', { concurrency: true }, async (t) => {
-            t.test('should wait while another operation holds the semaphore', async () => {
-                const key = Math.random().toString();
-
-                await pettyCache.semaphore.retrieveOrCreate(key);
-
-                assert.equal(await pettyCache.semaphore.acquireLock(key), 0);
-
-                const start = Date.now();
-
-                await pettyCache.mutex.lock(`lock:${key}`, { ttl: 500 });
-
-                assert.deepEqual(await pettyCache.semaphore.reset(key), [{ status: 'available' }]);
-                assert(Date.now() - start >= 400);
-            });
-
             t.test('should reset all locks', async () => {
                 const key = Math.random().toString();
 

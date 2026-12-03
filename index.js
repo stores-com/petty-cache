@@ -560,45 +560,14 @@ function PettyCache(options) {
     };
 
     /**
-     * Waits for every promise to settle, then rejects with the first rejection in the order given, if any.
-     * @param {Promise[]} promises - The promises to wait for.
-     * @returns {Promise}
-     */
-    const settleAll = async (promises) => {
-        const results = await Promise.allSettled(promises);
-        const failure = results.find(result => result.status === 'rejected');
-
-        if (failure) {
-            throw failure.reason;
-        }
-    };
-
-    /**
-     * Runs a semaphore script from the lua folder on the given semaphores, resolving with its reply after 'ok'
-     * or rejecting with the message the script replied with after 'error'.
-     * While one of the semaphores' mutexes is held, runs it again every 100 ms, up to 100 times:
-     * petty-cache v5 changes pools under that mutex, so apps on v5 and v6 can share semaphores during an upgrade.
+     * Runs a script from the lua folder, resolving with its reply after 'ok' or rejecting with the message it replied with after 'error'.
      * @param {string} name - The script's file name without the extension.
-     * @param {string[]} keys - The semaphore keys.
-     * @param {Function} args - Returns the script's arguments; called for each run.
+     * @param {string[]} keys - The keys the script reads and writes.
+     * @param {Array} args - The script's arguments.
      * @returns {Promise<Array>}
      */
-    const runSemaphoreScript = async (name, keys, args) => {
-        let result;
-
-        for (let i = 0; i < 100; i++) {
-            result = await redisClient.eval(scripts[name], { arguments: args().map(String), keys: keys.concat(keys.map(key => `lock:${key}`)) });
-
-            if (result[0] !== 'locked') {
-                break;
-            }
-
-            await timers.setTimeout(100);
-        }
-
-        if (result[0] === 'locked') {
-            throw new Error(`Semaphore ${result[1]} is locked.`);
-        }
+    const runScript = async (name, keys, args) => {
+        const result = await redisClient.eval(scripts[name], { arguments: args.map(String), keys });
 
         if (result[0] === 'error') {
             throw new Error(result[1]);
@@ -644,7 +613,7 @@ function PettyCache(options) {
                 throw new Error(`TTL ${options.ttl} is invalid.`);
             }
 
-            const attempt = () => runSemaphoreScript('acquireLocks', keys, () => [Date.now(), options.ttl]);
+            const attempt = () => runScript('acquireLocks', keys, [Date.now(), options.ttl]);
 
             let attempts = options.retry.times;
 
@@ -667,18 +636,17 @@ function PettyCache(options) {
          * @returns {Promise}
          */
         consumeLock: async (key, index) => {
-            await runSemaphoreScript('consumeLock', [key], () => [index]);
+            await runScript('consumeLock', [key], [index]);
         },
         /**
          * Permanently consumes the slots acquired by acquireLocks, as consumeLock does for each.
-         * Each key is consumed on its own, so one that fails doesn't stop the others. Once every key is done,
-         * rejects with the first failure in the order of `keys`.
+         * Each key is consumed on its own, so one that fails doesn't stop the others. Rejects with the first failure in the order of `keys`.
          * @param {string[]} keys - The semaphore keys passed to acquireLocks.
          * @param {number[]} indexes - The slot indexes acquireLocks resolved with, in the same order.
          * @returns {Promise}
          */
         consumeLocks: async (keys, indexes) => {
-            await settleAll(keys.map((key, i) => this.semaphore.consumeLock(key, indexes[i])));
+            await Promise.all(keys.map((key, i) => this.semaphore.consumeLock(key, indexes[i])));
         },
         /**
          * Increases the size of an existing semaphore pool. Cannot shrink a pool.
@@ -687,7 +655,7 @@ function PettyCache(options) {
          * @returns {Promise}
          */
         expand: async (key, size) => {
-            await runSemaphoreScript('expand', [key], () => [Number(size)]);
+            await runScript('expand', [key], [Number(size)]);
         },
         /**
          * Releases an acquired semaphore slot, marking it available again.
@@ -696,18 +664,17 @@ function PettyCache(options) {
          * @returns {Promise}
          */
         releaseLock: async (key, index) => {
-            await runSemaphoreScript('releaseLock', [key], () => [index]);
+            await runScript('releaseLock', [key], [index]);
         },
         /**
          * Releases the slots acquired by acquireLocks, marking each available again.
-         * Each key is released on its own, so one that fails doesn't stop the others. Once every key is done,
-         * rejects with the first failure in the order of `keys`.
+         * Each key is released on its own, so one that fails doesn't stop the others. Rejects with the first failure in the order of `keys`.
          * @param {string[]} keys - The semaphore keys passed to acquireLocks.
          * @param {number[]} indexes - The slot indexes acquireLocks resolved with, in the same order.
          * @returns {Promise}
          */
         releaseLocks: async (keys, indexes) => {
-            await settleAll(keys.map((key, i) => this.semaphore.releaseLock(key, indexes[i])));
+            await Promise.all(keys.map((key, i) => this.semaphore.releaseLock(key, indexes[i])));
         },
         /**
          * Resets all slots in an existing semaphore pool to available.
@@ -715,7 +682,7 @@ function PettyCache(options) {
          * @returns {Promise<Array>} Resolves with the reset pool.
          */
         reset: async (key) => {
-            const reply = await runSemaphoreScript('reset', [key], () => []);
+            const reply = await runScript('reset', [key], []);
 
             return JSON.parse(reply[0]);
         },

@@ -1,10 +1,6 @@
 -- Adds available slots to a semaphore's pool until it has the requested size, up to 100,000. A pool never shrinks.
--- KEYS are the semaphore key and its mutex key. ARGV is the requested size.
--- Replies { 'ok' }, { 'locked', key } while the mutex is held, or { 'error', message }.
-if redis.call('get', KEYS[2]) then
-    return { 'locked', KEYS[1] }
-end
-
+-- KEYS[1] is the semaphore key. ARGV[1] is the requested size.
+-- Replies { 'ok' } or { 'error', message }.
 local data = redis.call('get', KEYS[1])
 
 if not data then

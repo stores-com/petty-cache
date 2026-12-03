@@ -1,10 +1,6 @@
 -- Marks a slot in a semaphore's pool as consumed so it's never used again. At least one slot always stays unconsumed.
--- KEYS are the semaphore key and its mutex key. ARGV is the slot index.
--- Replies { 'ok' }, { 'locked', key } while the mutex is held, or { 'error', message }.
-if redis.call('get', KEYS[2]) then
-    return { 'locked', KEYS[1] }
-end
-
+-- KEYS[1] is the semaphore key. ARGV[1] is the slot index.
+-- Replies { 'ok' } or { 'error', message }.
 local data = redis.call('get', KEYS[1])
 
 if not data then

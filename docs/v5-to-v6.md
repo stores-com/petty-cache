@@ -2,12 +2,16 @@
 
 v6 runs the semaphore functions that change a pool as Lua scripts in Redis, so each change is a single atomic call. It also adds `acquireLocks`, `consumeLocks` and `releaseLocks` for working with several semaphores at once. Most code upgrades without changes. Check the items below.
 
+## Upgrade every app that shares semaphores at once
+
+v5 changes a pool by reading it, changing it in your app and writing it back while it holds the pool's `lock:<key>` mutex. v6 changes a pool in one script and doesn't use that mutex, so while v5 and v6 apps share a semaphore, a v5 write can undo a v6 change. Upgrade every app that uses the same semaphores together, or stop the v5 apps first.
+
 ## Redis must run the scripts
 
 Every semaphore function except `retrieveOrCreate` changes a pool with a Lua script run by `EVAL`. `retrieveOrCreate` uses `EVAL` only to release the mutex it takes to create a pool. The scripts call only `GET`, `SET` and `DEL`, the commands v5 used, so check that:
 
 - The Redis user may run `EVAL` (the `@scripting` ACL category), and any proxy between your app and Redis passes it through.
-- On a clustered Redis, each script's keys hash to the same slot. A script touches a semaphore's key and its `lock:<key>` mutex key, so give semaphore keys a hash tag: `{offer-1}:semaphore` and `lock:{offer-1}:semaphore` share a slot. Every key passed to one `acquireLocks` call has to share a single hash tag, which puts those semaphores in one slot.
+- On a clustered Redis, every key passed to one `acquireLocks` call has to hash to the same slot. Give semaphores you acquire together a shared hash tag, such as `{semaphores}:offer-1` and `{semaphores}:offer-2`.
 
 ## expand grows a pool to at most 100,000 slots
 
@@ -29,7 +33,7 @@ Every script decodes and re-encodes the whole pool inside Redis, roughly 0.2 ms 
 TTL undefined is invalid.
 ```
 
-v5 stored such a slot so that it either expired at once (for `undefined`, `NaN`, `Infinity`, `null`, booleans, an empty string or an empty array) or never expired (for other strings and objects). v6 reads slots stored that way the same as v5 did.
+v5 stored such a slot so that it either expired at once (for `undefined`, `NaN`, `Infinity`, `null`, booleans, an empty string or an empty array) or never expired (for other strings and objects). v6 doesn't read those stored ttls: an acquire that has to check one fails with a Lua error.
 
 ## Invalid slot indexes are rejected
 
@@ -40,20 +44,3 @@ Index -1 for semaphore key is invalid.
 ```
 
 v5 silently ignored the other cases. If your code releases or consumes an index it never acquired (for example, `undefined` after a failed `acquireLock`), release only the indexes you hold, or catch the error.
-
-## A semaphore that stays locked rejects with a message
-
-`acquireLock`, `acquireLocks`, `consumeLock`, `consumeLocks`, `expand`, `releaseLock`, `releaseLocks` and `reset` still wait while another operation holds the pool's `lock:<key>` mutex, checking every 100 ms up to 100 times (`acquireLock` and `acquireLocks` start over on each retry). If the mutex is still held after that, they reject with:
-
-```
-Semaphore key is locked.
-```
-
-In v5, the same wait ended with an `Error` with an empty message, thrown by `mutex.lock`. `retrieveOrCreate` still takes the mutex with `mutex.lock` when it creates a pool, so it still rejects that way.
-
-## Running v5 and v6 side by side
-
-Every v5 semaphore function changes a pool while holding its `lock:<key>` mutex. The v6 scripts don't touch a pool while that mutex is held, so apps on v5 and v6 can share the same semaphores while you roll the upgrade out. Two things to know:
-
-- This relies on each v5 operation finishing within the mutex's 1 second TTL, as it always has between two v5 apps.
-- A v5 operation makes v6 calls on that pool wait, but v6 calls never make v5 wait, so how a busy pool's slots split between v5 and v6 apps depends on how often each calls. Roll the upgrade out quickly.

@@ -1,10 +1,6 @@
 -- Makes every slot in a semaphore's pool available again, consumed slots included. The pool keeps its size.
--- KEYS are the semaphore key and its mutex key.
--- Replies { 'ok', pool JSON }, { 'locked', key } while the mutex is held, or { 'error', message }.
-if redis.call('get', KEYS[2]) then
-    return { 'locked', KEYS[1] }
-end
-
+-- KEYS[1] is the semaphore key.
+-- Replies { 'ok', pool JSON } or { 'error', message }.
 local data = redis.call('get', KEYS[1])
 
 if not data then
