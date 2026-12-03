@@ -5,6 +5,65 @@ const lock = require('lock').Lock();
 const memoryCache = require('memory-cache');
 const redis = require('redis');
 
+// Acquires a slot in every listed semaphore, or in none of them.
+// KEYS are the semaphore keys followed by each semaphore's mutex key. ARGV is the current time and the slot TTL in ms.
+// Replies { 'ok', index, ... } on success, or { 'locked' | 'missing' | 'unavailable', key } for the first semaphore that stopped it.
+const acquireLocksScript = `
+local count = #KEYS / 2
+local now = tonumber(ARGV[1])
+local pools = {}
+local result = { 'ok' }
+
+for i = 1, count do
+    local key = KEYS[i]
+
+    if redis.call('exists', KEYS[count + i]) == 1 then
+        return { 'locked', key }
+    end
+
+    if not pools[key] then
+        local data = redis.call('get', key)
+
+        if not data then
+            return { 'missing', key }
+        end
+
+        pools[key] = cjson.decode(data)
+    end
+
+    local index
+
+    for j, slot in ipairs(pools[key]) do
+        if slot.status == 'available' then
+            index = j
+            break
+        end
+    end
+
+    if not index then
+        for j, slot in ipairs(pools[key]) do
+            if slot.ttl and slot.ttl <= now then
+                index = j
+                break
+            end
+        end
+    end
+
+    if not index then
+        return { 'unavailable', key }
+    end
+
+    pools[key][index] = { status = 'acquired', ttl = now + tonumber(ARGV[2]) }
+    result[i + 1] = index - 1
+end
+
+for key, pool in pairs(pools) do
+    redis.call('set', key, cjson.encode(pool))
+end
+
+return result
+`;
+
 /**
  * Acquires the in-process lock for the given key and resolves once it's held.
  * @param {string} key
@@ -623,6 +682,63 @@ function PettyCache(options) {
             return attempt();
         },
         /**
+         * Acquires a slot in each of several semaphore pools in one step: either every pool gives up a slot or none does.
+         * Retries the whole set if any pool has no available slot, and waits while another operation holds a pool's mutex.
+         * @param {string[]} keys - The semaphore keys. A key listed twice acquires two slots in that pool.
+         * @param {Object} [options] - Optional settings.
+         * @param {number} [options.ttl=1000] - Slot TTL in ms; expired slots may be reclaimed.
+         * @param {Object} [options.retry] - Retry options.
+         * @param {number} [options.retry.times=1] - Number of acquisition attempts.
+         * @param {number} [options.retry.interval=100] - Delay between retries in ms.
+         * @returns {Promise<number[]>} Resolves with the acquired slot indexes, in the order of `keys`.
+         */
+        acquireLocks: async (keys, options = {}) => {
+            options.retry = Object.hasOwn(options, 'retry') ? options.retry : {};
+            options.retry.interval = Object.hasOwn(options.retry, 'interval') ? options.retry.interval : 100;
+            options.retry.times = Object.hasOwn(options.retry, 'times') ? options.retry.times : 1;
+            options.ttl = Object.hasOwn(options, 'ttl') ? options.ttl : 1000;
+
+            const messages = {
+                locked: key => `Semaphore ${key} is locked.`,
+                missing: key => `Semaphore ${key} doesn't exist.`,
+                unavailable: key => `Semaphore ${key} doesn't have any available slots.`
+            };
+
+            const attempt = async () => {
+                let result;
+
+                // Wait for the other semaphore functions' mutex, as long as they wait for each other's
+                for (let i = 0; i < 100; i++) {
+                    result = await redisClient.eval(acquireLocksScript, { arguments: [Date.now().toString(), options.ttl.toString()], keys: keys.concat(keys.map(key => `lock:${key}`)) });
+
+                    if (result[0] !== 'locked') {
+                        break;
+                    }
+
+                    await timers.setTimeout(100);
+                }
+
+                if (result[0] !== 'ok') {
+                    throw new Error(messages[result[0]](result[1]));
+                }
+
+                return result.slice(1);
+            };
+
+            let attempts = options.retry.times;
+
+            while (attempts > 1) {
+                try {
+                    return await attempt();
+                } catch (err) {
+                    attempts--;
+                    await timers.setTimeout(options.retry.interval);
+                }
+            }
+
+            return attempt();
+        },
+        /**
          * Permanently consumes a semaphore slot, marking it consumed rather than available.
          * Ensures at least one slot always remains non-consumed.
          * @param {string} key - The semaphore key.
@@ -729,6 +845,15 @@ function PettyCache(options) {
                 // Unlock errors are ignored; the mutex lock expires via its TTL
                 await this.mutex.unlock(`lock:${key}`).catch(() => {});
             }
+        },
+        /**
+         * Releases the slots acquired by acquireLocks, marking each available again.
+         * @param {string[]} keys - The semaphore keys passed to acquireLocks.
+         * @param {number[]} indexes - The slot indexes acquireLocks resolved with, in the same order.
+         * @returns {Promise}
+         */
+        releaseLocks: async (keys, indexes) => {
+            await Promise.all(keys.map((key, i) => this.semaphore.releaseLock(key, indexes[i])));
         },
         /**
          * Resets all slots in an existing semaphore pool to available.

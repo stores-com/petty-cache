@@ -384,6 +384,18 @@ const index = await pettyCache.semaphore.acquireLock('key', { retry: { interval:
 }
 ```
 
+### pettyCache.semaphore.acquireLocks(keys, [options])
+
+Acquires a lock from each of several semaphores' pools in one step: either every pool gives up a lock or none does, so a caller never holds some locks while it waits for others. If any pool has no available lock, the whole set is retried a specified number of times. Resolves with the indexes of the acquired locks, in the order of `keys`. A key listed twice acquires two locks from that pool.
+
+```javascript
+const indexes = await pettyCache.semaphore.acquireLocks(['a', 'b'], { retry: { interval: 100, times: 5 }, ttl: 1000 });
+```
+
+**Options**
+
+The same as `acquireLock`.
+
 ### pettyCache.semaphore.consumeLock(key, index)
 
 Mark the lock at the specified index as "consumed" to prevent it from being used again.
@@ -406,6 +418,14 @@ Releases the lock at the specified index back to the semaphore's pool so that it
 
 ```javascript
 await pettyCache.semaphore.releaseLock('key', index);
+```
+
+### pettyCache.semaphore.releaseLocks(keys, indexes)
+
+Releases the locks acquired by `acquireLocks` back to their semaphores' pools so that they can be used again.
+
+```javascript
+await pettyCache.semaphore.releaseLocks(['a', 'b'], indexes);
 ```
 
 ### pettyCache.semaphore.reset(key)

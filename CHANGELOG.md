@@ -6,6 +6,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [5.2.0] - 2026-12-02
+### Added
+- `pettyCache.semaphore.acquireLocks(keys, [options])` acquires a lock from each of several semaphores in one atomic Redis step, or from none of them. A caller never holds some pools' locks while it waits for another, so two callers can't each hold a lock the other needs. It retries the whole set with the same options as `acquireLock`, and resolves with the indexes in the order of `keys`.
+- `pettyCache.semaphore.releaseLocks(keys, indexes)` releases the locks `acquireLocks` resolved with.
+
 ## [5.1.1] - 2026-10-26
 ### Fixed
 - Disposing a `pettyCache.mutex.lock()` handle no longer rejects when Redis fails. The error is ignored and the lock expires via its TTL, as with the semaphore functions. Before, an `await using` block threw after its work succeeded, or wrapped its own error in a `SuppressedError`.

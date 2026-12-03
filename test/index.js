@@ -1080,6 +1080,112 @@ test('petty-cache', { concurrency: true }, async (t) => {
             });
         });
 
+        t.test('PettyCache.semaphore.acquireLocks', { concurrency: true }, async (t) => {
+            t.test('should acquire a lock in every semaphore', async () => {
+                const keys = [Math.random().toString(), Math.random().toString()];
+
+                await pettyCache.semaphore.retrieveOrCreate(keys[0], { size: 2 });
+                await pettyCache.semaphore.retrieveOrCreate(keys[1]);
+
+                assert.deepEqual(await pettyCache.semaphore.acquireLocks(keys), [0, 0]);
+                assert.deepEqual(await pettyCache.semaphore.acquireLocks([keys[0]]), [1]);
+
+                await assert.rejects(pettyCache.semaphore.acquireLock(keys[1]));
+            });
+
+            t.test('should not acquire any locks when a semaphore has no available slots', async () => {
+                const keys = [Math.random().toString(), Math.random().toString()];
+
+                await pettyCache.semaphore.retrieveOrCreate(keys[0]);
+                await pettyCache.semaphore.retrieveOrCreate(keys[1]);
+
+                assert.equal(await pettyCache.semaphore.acquireLock(keys[1]), 0);
+
+                await assert.rejects(
+                    pettyCache.semaphore.acquireLocks(keys),
+                    { message: `Semaphore ${keys[1]} doesn't have any available slots.` }
+                );
+
+                assert.equal(await pettyCache.semaphore.acquireLock(keys[0]), 0);
+            });
+
+            t.test('should acquire a lock for each time a key is listed', async () => {
+                const key = Math.random().toString();
+
+                await pettyCache.semaphore.retrieveOrCreate(key, { size: 2 });
+
+                assert.deepEqual(await pettyCache.semaphore.acquireLocks([key, key]), [0, 1]);
+
+                await assert.rejects(
+                    pettyCache.semaphore.acquireLocks([key]),
+                    { message: `Semaphore ${key} doesn't have any available slots.` }
+                );
+            });
+
+            t.test('should acquire a lock after ttl', async () => {
+                const key = Math.random().toString();
+
+                await pettyCache.semaphore.retrieveOrCreate(key);
+
+                assert.deepEqual(await pettyCache.semaphore.acquireLocks([key], { ttl: 500 }), [0]);
+
+                await assert.rejects(pettyCache.semaphore.acquireLocks([key]));
+
+                await timers.setTimeout(501);
+
+                assert.deepEqual(await pettyCache.semaphore.acquireLocks([key]), [0]);
+            });
+
+            t.test('should retry until every semaphore has an available slot', async () => {
+                const keys = [Math.random().toString(), Math.random().toString()];
+
+                await pettyCache.semaphore.retrieveOrCreate(keys[0]);
+                await pettyCache.semaphore.retrieveOrCreate(keys[1]);
+
+                await pettyCache.semaphore.acquireLock(keys[1], { ttl: 500 });
+
+                assert.deepEqual(await pettyCache.semaphore.acquireLocks(keys, { retry: { interval: 200, times: 10 } }), [0, 0]);
+            });
+
+            t.test('should wait while another operation holds a semaphore', async () => {
+                const key = Math.random().toString();
+
+                await pettyCache.semaphore.retrieveOrCreate(key);
+                await pettyCache.mutex.lock(`lock:${key}`, { ttl: 500 });
+
+                assert.deepEqual(await pettyCache.semaphore.acquireLocks([key]), [0]);
+            });
+
+            t.test('should fail if another operation holds a semaphore for too long', { timeout: 30000 }, async () => {
+                const key = Math.random().toString();
+
+                await pettyCache.semaphore.retrieveOrCreate(key);
+                await pettyCache.mutex.lock(`lock:${key}`, { ttl: 15000 });
+
+                await assert.rejects(
+                    pettyCache.semaphore.acquireLocks([key]),
+                    { message: `Semaphore ${key} is locked.` }
+                );
+            });
+
+            t.test('should resolve with no locks when no keys are given', async () => {
+                assert.deepEqual(await pettyCache.semaphore.acquireLocks([]), []);
+            });
+
+            t.test('should fail if a semaphore does not exist', async () => {
+                const keys = [Math.random().toString(), Math.random().toString()];
+
+                await pettyCache.semaphore.retrieveOrCreate(keys[0]);
+
+                await assert.rejects(
+                    pettyCache.semaphore.acquireLocks(keys),
+                    { message: `Semaphore ${keys[1]} doesn't exist.` }
+                );
+
+                assert.equal(await pettyCache.semaphore.acquireLock(keys[0]), 0);
+            });
+        });
+
         t.test('PettyCache.semaphore.consumeLock', { concurrency: true }, async (t) => {
             t.test('should consume a lock', async () => {
                 const key = Math.random().toString();
@@ -1220,6 +1326,32 @@ test('petty-cache', { concurrency: true }, async (t) => {
 
                 await assert.rejects(
                     pettyCache.semaphore.releaseLock(key, 10),
+                    { message: `Semaphore ${key} doesn't exist.` }
+                );
+            });
+        });
+
+        t.test('PettyCache.semaphore.releaseLocks', { concurrency: true }, async (t) => {
+            t.test('should release a lock in every semaphore', async () => {
+                const keys = [Math.random().toString(), Math.random().toString()];
+
+                await pettyCache.semaphore.retrieveOrCreate(keys[0]);
+                await pettyCache.semaphore.retrieveOrCreate(keys[1]);
+
+                const indexes = await pettyCache.semaphore.acquireLocks(keys);
+
+                await assert.rejects(pettyCache.semaphore.acquireLocks(keys));
+
+                await pettyCache.semaphore.releaseLocks(keys, indexes);
+
+                assert.deepEqual(await pettyCache.semaphore.acquireLocks(keys), [0, 0]);
+            });
+
+            t.test('should fail if a semaphore does not exist', async () => {
+                const key = Math.random().toString();
+
+                await assert.rejects(
+                    pettyCache.semaphore.releaseLocks([key], [0]),
                     { message: `Semaphore ${key} doesn't exist.` }
                 );
             });

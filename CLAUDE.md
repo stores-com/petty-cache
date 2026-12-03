@@ -57,7 +57,7 @@ npm install
 ### API Methods Structure
 - **Cache Operations**: `get`, `set`, `fetch`, `bulkGet`, `bulkSet`, `bulkFetch`, `patch`, `fetchAndRefresh`
 - **Mutex Operations**: `mutex.lock`, `mutex.unlock`
-- **Semaphore Operations**: `semaphore.retrieveOrCreate`, `semaphore.acquireLock`, `semaphore.releaseLock`, `semaphore.consumeLock`, `semaphore.expand`, `semaphore.reset`
+- **Semaphore Operations**: `semaphore.retrieveOrCreate`, `semaphore.acquireLock`, `semaphore.acquireLocks`, `semaphore.releaseLock`, `semaphore.releaseLocks`, `semaphore.consumeLock`, `semaphore.expand`, `semaphore.reset`
 
 ### Testing Requirements
 - Tests require a running Redis instance (automatically set up in CI via GitHub Actions)
