@@ -1292,6 +1292,23 @@ test('petty-cache', { concurrency: true }, async (t) => {
                 );
             });
 
+            t.test('should reject with the first failure in the order of the keys', async () => {
+                const key = Math.random().toString();
+                const missing = Math.random().toString();
+
+                await pettyCache.semaphore.retrieveOrCreate(key);
+
+                await assert.rejects(
+                    pettyCache.semaphore.consumeLocks([key, missing], [5, 0]),
+                    { message: `Index 5 for semaphore ${key} is invalid.` }
+                );
+
+                await assert.rejects(
+                    pettyCache.semaphore.consumeLocks([missing, key], [0, 5]),
+                    { message: `Semaphore ${missing} doesn't exist.` }
+                );
+            });
+
             t.test('should consume every other lock when one fails', async () => {
                 const keys = [Math.random().toString(), Math.random().toString()];
                 const missing = Math.random().toString();
@@ -1482,6 +1499,18 @@ test('petty-cache', { concurrency: true }, async (t) => {
                 );
             });
 
+            t.test('should release two locks from a semaphore listed twice', async () => {
+                const key = Math.random().toString();
+
+                await pettyCache.semaphore.retrieveOrCreate(key, { size: 2 });
+
+                const indexes = await pettyCache.semaphore.acquireLocks([key, key]);
+
+                await pettyCache.semaphore.releaseLocks([key, key], indexes);
+
+                assert.deepEqual(await pettyCache.semaphore.retrieveOrCreate(key), [{ status: 'available' }, { status: 'available' }]);
+            });
+
             t.test('should release every other lock when one fails', async () => {
                 const keys = [Math.random().toString(), Math.random().toString()];
                 const missing = Math.random().toString();
@@ -1510,6 +1539,11 @@ test('petty-cache', { concurrency: true }, async (t) => {
                 await assert.rejects(
                     pettyCache.semaphore.releaseLocks([key, missing], [5, 0]),
                     { message: `Index 5 for semaphore ${key} is invalid.` }
+                );
+
+                await assert.rejects(
+                    pettyCache.semaphore.releaseLocks([missing, key], [0, 5]),
+                    { message: `Semaphore ${missing} doesn't exist.` }
                 );
             });
         });

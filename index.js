@@ -619,17 +619,17 @@ function PettyCache(options) {
          * @returns {Promise}
          */
         consumeLock: async (key, index) => {
-            await redisClient.eval(scripts.consumeLock, { arguments: [String(index)], keys: [key] });
+            await this.semaphore.consumeLocks([key], [index]);
         },
         /**
-         * Permanently consumes the slots acquired by acquireLocks, as consumeLock does for each.
-         * Each key is consumed on its own, so one that fails doesn't stop the others. Rejects with the first failure in the order of `keys`.
+         * Permanently consumes the slots acquired by acquireLocks in one step, as consumeLock does for each.
+         * A key that fails doesn't stop the others. Rejects with the first failure in the order of `keys`.
          * @param {string[]} keys - The semaphore keys passed to acquireLocks.
          * @param {number[]} indexes - The slot indexes acquireLocks resolved with, in the same order.
          * @returns {Promise}
          */
         consumeLocks: async (keys, indexes) => {
-            await Promise.all(keys.map((key, i) => this.semaphore.consumeLock(key, indexes[i])));
+            await redisClient.eval(scripts.consumeLocks, { arguments: indexes.map(String), keys });
         },
         /**
          * Increases the size of an existing semaphore pool. Cannot shrink a pool.
@@ -647,17 +647,17 @@ function PettyCache(options) {
          * @returns {Promise}
          */
         releaseLock: async (key, index) => {
-            await redisClient.eval(scripts.releaseLock, { arguments: [String(index)], keys: [key] });
+            await this.semaphore.releaseLocks([key], [index]);
         },
         /**
-         * Releases the slots acquired by acquireLocks, marking each available again.
-         * Each key is released on its own, so one that fails doesn't stop the others. Rejects with the first failure in the order of `keys`.
+         * Releases the slots acquired by acquireLocks in one step, marking each available again.
+         * A key that fails doesn't stop the others. Rejects with the first failure in the order of `keys`.
          * @param {string[]} keys - The semaphore keys passed to acquireLocks.
          * @param {number[]} indexes - The slot indexes acquireLocks resolved with, in the same order.
          * @returns {Promise}
          */
         releaseLocks: async (keys, indexes) => {
-            await Promise.all(keys.map((key, i) => this.semaphore.releaseLock(key, indexes[i])));
+            await redisClient.eval(scripts.releaseLocks, { arguments: indexes.map(String), keys });
         },
         /**
          * Resets all slots in an existing semaphore pool to available.
@@ -669,8 +669,6 @@ function PettyCache(options) {
         },
         /**
          * Retrieves an existing semaphore pool, or creates one if it doesn't exist.
-         * Reading an existing pool takes no mutex. Creating one does, so callers creating the same pool at once run the size function once,
-         * unless it fails or outlasts the mutex's 1 second TTL. Either way, the first pool created is kept.
          * @param {string} key - The semaphore key.
          * @param {Object} [options] - Optional settings.
          * @param {number|Function} [options.size=1] - Pool size, or an async function that resolves the size.
